@@ -5,6 +5,8 @@
 - Keep an assistant tool call and its results together during auto-compaction
   when child tool events are recorded between them. This prevents an orphaned
   tool result from causing HTTP 400 on the next Chat Completions request.
+- Use AWS-LC as the Responses WebSocket TLS fallback in mentra-provider
+  0.11.1. An already configured host provider still takes precedence.
 
 ## 0.38.1 — 2026-11-19
 
