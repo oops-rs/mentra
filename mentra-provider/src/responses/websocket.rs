@@ -356,15 +356,12 @@ impl ResponsesWebsocketConnection {
 }
 
 fn websocket_tls_connector() -> Result<Connector, ProviderError> {
-    // Cargo can unify multiple crypto backends in the host's graph. Pick
-    // explicitly when the host has not installed a process-wide provider.
-    #[allow(
-        deprecated,
-        reason = "the ring backend is the configured fallback; a host can install its own provider"
-    )]
+    // Cargo can unify multiple crypto backends in the host's graph. Keep
+    // the host's choice when present, otherwise use the same backend as
+    // Codex's API transport, including support for P-521 proxy certificates.
     let provider = CryptoProvider::get_default()
         .cloned()
-        .unwrap_or_else(|| Arc::new(rustls::crypto::ring::default_provider()));
+        .unwrap_or_else(|| Arc::new(rustls::crypto::aws_lc_rs::default_provider()));
     let roots = webpki_roots::TLS_SERVER_ROOTS
         .iter()
         .cloned()
@@ -648,6 +645,22 @@ fn json_header_value(value: Value) -> Option<HeaderValue> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn wss_fallback_supports_p521_without_installing_a_global_provider() {
+        assert!(CryptoProvider::get_default().is_none());
+        let Connector::Rustls(config) = websocket_tls_connector().expect("WSS TLS config") else {
+            panic!("expected a rustls connector");
+        };
+        assert!(
+            config
+                .crypto_provider()
+                .signature_verification_algorithms
+                .supported_schemes()
+                .contains(&rustls::SignatureScheme::ECDSA_NISTP521_SHA512)
+        );
+        assert!(CryptoProvider::get_default().is_none());
+    }
 
     #[tokio::test]
     async fn wss_connection_starts_with_a_tls_client_hello() {
