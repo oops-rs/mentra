@@ -358,6 +358,10 @@ impl ResponsesWebsocketConnection {
 fn websocket_tls_connector() -> Result<Connector, ProviderError> {
     // Cargo can unify multiple crypto backends in the host's graph. Pick
     // explicitly when the host has not installed a process-wide provider.
+    #[allow(
+        deprecated,
+        reason = "the ring backend is the configured fallback; a host can install its own provider"
+    )]
     let provider = CryptoProvider::get_default()
         .cloned()
         .unwrap_or_else(|| Arc::new(rustls::crypto::ring::default_provider()));

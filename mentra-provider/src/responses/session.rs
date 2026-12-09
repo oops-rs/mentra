@@ -1814,7 +1814,7 @@ data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"model\"
             ErrorResponse, Request as WsHandshakeRequest, Response as WsHandshakeResponse,
         };
 
-        #[expect(
+        #[allow(
             clippy::result_large_err,
             reason = "tokio-tungstenite fixes the handshake callback error type"
         )]
