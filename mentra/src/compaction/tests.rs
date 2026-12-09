@@ -621,6 +621,90 @@ async fn remote_compaction_retains_every_reported_usage_field() {
 }
 
 #[tokio::test]
+async fn compaction_keeps_code_call_and_result_across_child_events() {
+    use crate::{
+        tool::{ToolCall, ToolResultContent},
+        transcript::{ChildToolEvent, transcript_item_from_message},
+    };
+
+    let model = ModelInfo::new("test-model", "test-provider");
+    let parent_id = "call_code_1";
+    let child = ToolCall {
+        id: "child-1".to_string(),
+        name: "read".to_string(),
+        input: json!({"path": "src/main.rs"}),
+    };
+    let assistant = TranscriptItem::assistant_turn(Message::assistant(ContentBlock::ToolUse {
+        id: parent_id.to_string(),
+        name: "code".to_string(),
+        input: json!({"code": "return await tools.read({path: 'src/main.rs'});"}),
+    }));
+    let started = TranscriptItem::child_tool_event(parent_id, &child, ChildToolEvent::Started);
+    let finished = TranscriptItem::child_tool_event(
+        parent_id,
+        &child,
+        ChildToolEvent::Finished { is_error: false },
+    );
+    let result = transcript_item_from_message(Message::user(ContentBlock::ToolResult {
+        tool_use_id: parent_id.to_string(),
+        content: ToolResultContent::text("read completed"),
+        is_error: false,
+    }));
+    let tail = [assistant, started, finished, result];
+    let expected_messages = AgentTranscript::new(tail.to_vec()).to_messages();
+    assert_eq!(expected_messages.len(), 2);
+
+    let mut separated = tail.to_vec();
+    separated.insert(1, user_turn_item("unrelated provider-visible turn"));
+    assert_eq!(required_tail_start_for_continuation(&separated), 4);
+    separated[1] = TranscriptItem::assistant_turn(Message::assistant(ContentBlock::ToolUse {
+        id: "unrelated-call".to_string(),
+        name: "read".to_string(),
+        input: json!({}),
+    }));
+    assert_eq!(required_tail_start_for_continuation(&separated), 4);
+
+    let mut items = vec![user_turn_item("run the script")];
+    items.extend(tail.iter().cloned());
+    let preserved = StandardCompactionEngine
+        .compact(
+            fixed_provider(&model),
+            request_for(items, "code-tail", &model),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        preserved.transcript.projected_messages_from(2),
+        expected_messages,
+        "the provider must see the code call and its matching result after the summary"
+    );
+    assert_eq!(preserved.replaced_items, 1);
+    assert_eq!(preserved.preserved_items, tail.len());
+    for (actual, expected) in preserved.transcript.items()[2..].iter().zip(&tail) {
+        assert_same_entry(actual, expected, "continuation tail");
+    }
+
+    let summarized = StandardCompactionEngine
+        .compact(
+            fixed_provider(&model),
+            request_for(tail.to_vec(), "code-tail-only", &model),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(summarized.replaced_items, tail.len());
+    assert_eq!(summarized.preserved_items, 0);
+    assert!(matches!(
+        summarized.transcript.items(),
+        [TranscriptItem {
+            kind: TranscriptKind::CompactionSummary { .. },
+            ..
+        }]
+    ));
+}
+
+#[tokio::test]
 async fn a_turn_pinned_by_a_tool_result_is_summarized_instead_of_refused() {
     let model = ModelInfo::new("test-model", "test-provider");
 

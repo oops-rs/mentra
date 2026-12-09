@@ -686,11 +686,11 @@ fn project_compaction_item(item: &TranscriptItem) -> CompactionInputItem {
     }
 }
 
-/// Whether the transcript ends with a tool exchange, i.e. the pinned tail is
-/// a tool call and its result rather than a plain turn.
+/// Whether the provider-visible transcript ends with a tool exchange.
 fn ends_in_tool_exchange(items: &[TranscriptItem]) -> bool {
     items
-        .last()
+        .iter()
+        .rfind(|item| item.message.is_some())
         .is_some_and(|item| matches!(item.kind, TranscriptKind::ToolExchange { .. }))
 }
 
@@ -759,18 +759,47 @@ fn select_recent_delegation_results(
 }
 
 fn required_tail_start_for_continuation(items: &[TranscriptItem]) -> usize {
-    let Some(last_index) = items.len().checked_sub(1) else {
-        return 0;
+    // Child tool events are journaled without messages. Use the same
+    // visibility rule as provider projection, but keep the journal entries
+    // inside the resulting transcript slice.
+    let mut visible = items
+        .iter()
+        .enumerate()
+        .rev()
+        .filter_map(|(index, item)| Some((index, &item.kind, item.message.as_ref()?)));
+    let Some((last_index, last_kind, result)) = visible.next() else {
+        return items.len().saturating_sub(1);
     };
-    let last = &items[last_index];
-    if matches!(last.kind, TranscriptKind::ToolExchange { .. })
-        && last_index > 0
-        && matches!(items[last_index - 1].kind, TranscriptKind::AssistantTurn)
-    {
-        last_index - 1
+    let TranscriptKind::ToolExchange { tool_use_id, .. } = last_kind else {
+        return last_index;
+    };
+    let Some((assistant_index, TranscriptKind::AssistantTurn, assistant)) = visible.next() else {
+        return last_index;
+    };
+
+    let matches_call = |result_id: &str| {
+        assistant
+            .content
+            .iter()
+            .any(|block| matches!(block, ContentBlock::ToolUse { id, .. } if id == result_id))
+    };
+    let mut result_ids = result
+        .content
+        .iter()
+        .filter_map(|block| match block {
+            ContentBlock::ToolResult { tool_use_id, .. } => Some(tool_use_id.as_str()),
+            _ => None,
+        })
+        .peekable();
+    let matches_round = if result_ids.peek().is_some() {
+        result_ids.all(matches_call)
     } else {
-        last_index
+        tool_use_id.as_deref().is_some_and(matches_call)
+    };
+    if matches_round {
+        return assistant_index;
     }
+    last_index
 }
 
 fn approx_token_count(text: &str) -> usize {
