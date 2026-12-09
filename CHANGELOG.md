@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.38.2 — 2026-12-09
+
+- Keep an assistant tool call and its results together during auto-compaction
+  when child tool events are recorded between them. This prevents an orphaned
+  tool result from causing HTTP 400 on the next Chat Completions request.
+
 ## 0.38.1 — 2026-11-19
 
 Additive. mentra-provider is unchanged at 0.11.0.
