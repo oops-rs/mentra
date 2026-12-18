@@ -176,6 +176,26 @@ impl DisposableSubagentTemplate {
         self
     }
 
+    /// Replaces the reasoning options the spawned child's turns are sent
+    /// with, so a delegating parent can run a child at a different effort
+    /// than its own turns (a low-effort parent handing a review to a
+    /// medium-effort child, say).
+    ///
+    /// This overrides `config.provider_request_options.reasoning` only, the
+    /// field [`Agent::set_reasoning`](super::Agent::set_reasoning) sets on a
+    /// live agent; every other provider request option still travels with
+    /// the parent's clone. `None` clears reasoning for the child (the
+    /// provider's default effort) rather than inheriting the parent's: a
+    /// template that never calls this inherits the parent's reasoning
+    /// unchanged. As with [`with_model`](Self::with_model), whether the
+    /// child's provider understands the options is the caller's to know.
+    #[must_use = "with_reasoning returns a new template rather than mutating in place; \
+                  a discarded return value leaves the override applied to nothing"]
+    pub fn with_reasoning(mut self, reasoning: Option<crate::provider::ReasoningOptions>) -> Self {
+        self.config.provider_request_options.reasoning = reasoning;
+        self
+    }
+
     /// Replaces the system prompt the spawned child's config carries, before
     /// the internal spawn path appends the standard subagent instructions —
     /// the same suffix treatment the un-overridden clone's system prompt

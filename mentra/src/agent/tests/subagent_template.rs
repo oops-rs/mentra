@@ -1,5 +1,5 @@
 //! `DisposableSubagentTemplate`'s builder: `with_tool_profile`, `with_model`,
-//! `with_system` and `with_max_rounds` each override one field of the parent clone, and
+//! `with_reasoning`, `with_system` and `with_max_rounds` each override one field of the parent clone, and
 //! `spawn`/`Agent::spawn_subagent_from` must apply the same depth-guard,
 //! hidden-tool, and subagent-system-prompt treatment regardless of which
 //! fields were overridden.
@@ -223,6 +223,81 @@ async fn overridden_max_rounds_reaches_the_child_and_nothing_else() {
         .await
         .expect("spawn from a template with zero rounds");
     assert_eq!(zero.max_rounds(), Some(1));
+}
+
+#[tokio::test]
+async fn overridden_reasoning_reaches_the_childs_requests_and_nothing_else() {
+    use crate::provider::{ReasoningEffort, ReasoningOptions};
+
+    let model = model_info("model", BuiltinProvider::OpenAI);
+    let provider = ScriptedProvider::new(
+        BuiltinProvider::OpenAI,
+        vec![model.clone()],
+        vec![text_stream(&model.id, "child done")],
+    );
+    let provider_handle = provider.clone();
+    let runtime = Runtime::empty_builder()
+        .with_provider_instance(provider)
+        .build()
+        .expect("build runtime");
+
+    let low = ReasoningOptions {
+        effort: Some(ReasoningEffort::Low),
+        summary: None,
+    };
+    let medium = ReasoningOptions {
+        effort: Some(ReasoningEffort::Medium),
+        summary: None,
+    };
+    let mut parent = runtime.spawn("parent", model).expect("spawn parent");
+    parent
+        .set_reasoning(Some(low.clone()))
+        .expect("set parent reasoning");
+
+    // Without the override the child inherits the parent's reasoning.
+    let inherited = parent.spawn_subagent().expect("spawn baseline child");
+    assert_eq!(inherited.reasoning(), Some(&low));
+
+    let mut child = parent
+        .spawn_subagent_from(
+            parent
+                .disposable_subagent_template()
+                .with_reasoning(Some(medium.clone())),
+        )
+        .await
+        .expect("spawn from a template with other reasoning");
+    assert_eq!(child.reasoning(), Some(&medium));
+    assert_eq!(parent.reasoning(), Some(&low));
+
+    // Only the reasoning field differs from the inheriting child's config.
+    let mut expected = serde_json::to_value(inherited.config()).expect("serialize config");
+    expected["provider_request_options"]["reasoning"] =
+        serde_json::to_value(&medium).expect("serialize reasoning");
+    assert_eq!(
+        serde_json::to_value(child.config()).expect("serialize config"),
+        expected
+    );
+    assert!(!child.can_use_tool("task"));
+
+    // The effort is what the child's turns are actually sent with.
+    child
+        .run(
+            vec![crate::ContentBlock::text("go")],
+            crate::runtime::RunOptions::default(),
+        )
+        .await
+        .expect("child run succeeds");
+    let requests = provider_handle.recorded_requests().await;
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].provider_request_options.reasoning, Some(medium));
+
+    // None clears the child's reasoning rather than inheriting the parent's.
+    let cleared = parent
+        .spawn_subagent_from(parent.disposable_subagent_template().with_reasoning(None))
+        .await
+        .expect("spawn from a template with reasoning cleared");
+    assert_eq!(cleared.reasoning(), None);
+    assert_eq!(parent.reasoning(), Some(&low));
 }
 
 #[tokio::test]
