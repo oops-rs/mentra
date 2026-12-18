@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.38.3 — 2026-12-18
+
+Additive. mentra-provider is unchanged at 0.11.1.
+
+- `DisposableSubagentTemplate::with_reasoning(Option<ReasoningOptions>)`
+  sets the reasoning options a disposable child's turns are sent with, so a
+  parent can run a child at a different effort than its own. It replaces only
+  `config.provider_request_options.reasoning`; every other provider request
+  option still comes from the parent. `None` clears the child's reasoning.
+  A template that never calls it inherits the parent's reasoning.
+
 ## 0.38.2 — 2026-12-09
 
 - Keep an assistant tool call and its results together during auto-compaction
