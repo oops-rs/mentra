@@ -142,3 +142,6 @@ async fn identical_prompts_are_distinct_durable_turns() {
         check_turns(|| mentra::HybridRuntimeStore::new(dir.0.join("hybrid.sqlite"))).await;
     }
 }
+
+#[path = "turn_accounting/crash.rs"]
+mod crash;

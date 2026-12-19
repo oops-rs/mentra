@@ -706,6 +706,10 @@ async fn compact_tool_compacts_history_and_continues() {
         17,
         "the compact intrinsic charges the run that executed it"
     );
+    let charged = agent.turn_accounting().unwrap().unwrap();
+    assert_eq!(charged.usage_samples, 1);
+    assert_eq!(charged.usage.unwrap().input_tokens, Some(13));
+    assert_eq!(charged.tool_charges, 1);
 }
 
 #[tokio::test]
@@ -1095,6 +1099,7 @@ async fn manual_session_compaction_maps_completion_before_usage() {
         .await
         .expect("second turn");
     let mut events = session.subscribe();
+    let before = session.turn_accounting().unwrap().unwrap();
 
     session
         .compact(None)
@@ -1102,6 +1107,11 @@ async fn manual_session_compaction_maps_completion_before_usage() {
         .expect("manual compaction")
         .expect("compaction details");
 
+    assert_eq!(
+        session.turn_accounting().unwrap(),
+        Some(before),
+        "a standalone compaction has no active turn to charge"
+    );
     let relevant = collect_session_events(&mut events)
         .into_iter()
         .filter(|event| {
