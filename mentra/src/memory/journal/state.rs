@@ -10,6 +10,10 @@ pub struct AgentMemoryState {
     pub resumable_user_message: Option<Message>,
     pub revision: u64,
     pub run: Option<RunMemoryState>,
+    /// The most recent turn, including after finish, rollback or recovery.
+    /// Absence on legacy snapshots means no trustworthy checkpoint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accounting: Option<crate::TurnAccounting>,
     /// The committed transcript ends inside a turn a crash interrupted after
     /// the model had already acted on it: tool calls ran (their unknown
     /// outcomes closed by recovery) and the model has not answered since.

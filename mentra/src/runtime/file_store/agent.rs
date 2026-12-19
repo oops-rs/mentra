@@ -52,6 +52,8 @@ struct StateFile {
     transcript: TranscriptShape,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     run: Option<RunFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    accounting: Option<crate::TurnAccounting>,
     /// See [`AgentMemoryState::interrupted_turn`]. Absent in files older
     /// versions wrote, and written only when set.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -334,6 +336,7 @@ fn decompose_memory(memory: &AgentMemoryState) -> StateFile {
     StateFile {
         schema: SCHEMA_VERSION,
         revision: memory.revision,
+        accounting: memory.accounting.clone(),
         pending_turn: memory.pending_turn.clone(),
         resumable_user_message: memory.resumable_user_message.clone(),
         transcript: shape_of(&memory.transcript),
@@ -356,6 +359,7 @@ fn compose_memory(
         pending_turn: state.pending_turn,
         resumable_user_message: state.resumable_user_message,
         revision: state.revision,
+        accounting: state.accounting,
         run: state
             .run
             .map(|run| {

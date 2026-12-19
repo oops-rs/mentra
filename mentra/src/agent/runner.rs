@@ -613,15 +613,13 @@ impl<'a> TurnRunner<'a> {
         pending: &PendingAssistantTurn,
     ) -> Result<(), RuntimeError> {
         let assistant_message = pending.to_message()?;
-        if assistant_message.content.is_empty() {
-            self.agent.memory.clear_pending_turn()?;
-            self.agent.sync_memory_snapshot();
-            return Ok(());
-        }
         self.agent
             .memory
-            .commit_assistant_message(assistant_message.clone())?;
+            .commit_assistant_message(assistant_message.clone(), pending.usage())?;
         self.agent.sync_memory_snapshot();
+        if assistant_message.content.is_empty() {
+            return Ok(());
+        }
         self.agent
             .emit_event(AgentEvent::AssistantMessageCommitted {
                 message: assistant_message,

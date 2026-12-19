@@ -58,7 +58,7 @@ pub use agent::{
     QueueMode, ReasoningChange, RoundAdjustment, RoundBoundary, RoundContext, RoundDecision,
     RoundStrategy, RoundToolResult, SkillProfile, SpawnedAgentStatus, SpawnedAgentSummary,
     SteeringHandle, TerminalOutputDecision, TerminalOutputReservation, TerminalOutputSpec,
-    ToolResultPagingConfig,
+    ToolResultPagingConfig, TurnAccounting, TurnId,
 };
 pub use background::{BackgroundNotification, BackgroundTaskStatus, BackgroundTaskSummary};
 pub use compaction::{

@@ -32,7 +32,7 @@ fn begin_run_commit_and_finish_persist_memory_state() {
     assert_eq!(memory.snapshot_view().current_text, "Hel");
 
     memory
-        .commit_assistant_message(Message::assistant(ContentBlock::text("done")))
+        .commit_assistant_message(Message::assistant(ContentBlock::text("done")), None)
         .expect("commit message");
     assert_eq!(memory.transcript().len(), 2);
     assert!(memory.snapshot_view().current_text.is_empty());
@@ -98,11 +98,14 @@ fn append_message_with_details_attaches_metadata_keyed_by_tool_use_id() {
         )
         .expect("begin run");
     memory
-        .commit_assistant_message(Message::assistant(ContentBlock::ToolUse {
-            id: "call-1".to_string(),
-            name: "details_tool".to_string(),
-            input: json!({}),
-        }))
+        .commit_assistant_message(
+            Message::assistant(ContentBlock::ToolUse {
+                id: "call-1".to_string(),
+                name: "details_tool".to_string(),
+                input: json!({}),
+            }),
+            None,
+        )
         .expect("commit assistant tool call");
 
     let details: BTreeMap<String, serde_json::Value> =
@@ -145,7 +148,7 @@ fn append_preserves_history_projection_when_an_item_has_no_message() {
         .expect("append unprojected item");
     assert_eq!(memory.last_message(), Some(&user));
     memory
-        .commit_assistant_message(assistant.clone())
+        .commit_assistant_message(assistant.clone(), None)
         .expect("append assistant");
 
     assert_eq!(memory.transcript().len(), 3);
@@ -228,10 +231,13 @@ fn a_crash_while_tool_calls_ran_closes_each_call_and_keeps_the_turn_continuable(
         .begin_run("run-1".to_string(), Message::user(ContentBlock::text("go")))
         .expect("begin run");
     memory
-        .commit_assistant_message(Message {
-            role: Role::Assistant,
-            content: vec![ContentBlock::text("on it"), tool_use("a"), tool_use("b")],
-        })
+        .commit_assistant_message(
+            Message {
+                role: Role::Assistant,
+                content: vec![ContentBlock::text("on it"), tool_use("a"), tool_use("b")],
+            },
+            None,
+        )
         .expect("commit tool calls");
 
     let outcome = memory.recover().expect("recover");
@@ -271,7 +277,7 @@ fn a_crash_after_tool_results_but_before_the_answer_keeps_the_results() {
         .begin_run("run-1".to_string(), Message::user(ContentBlock::text("go")))
         .expect("begin run");
     memory
-        .commit_assistant_message(Message::assistant(tool_use("a")))
+        .commit_assistant_message(Message::assistant(tool_use("a")), None)
         .expect("commit tool call");
     memory
         .append_message(Message::user(tool_result("a", "wrote it")))
@@ -304,13 +310,13 @@ fn a_crash_after_the_final_answer_was_committed_is_a_finished_turn() {
         .begin_run("run-1".to_string(), Message::user(ContentBlock::text("go")))
         .expect("begin run");
     memory
-        .commit_assistant_message(Message::assistant(tool_use("a")))
+        .commit_assistant_message(Message::assistant(tool_use("a")), None)
         .expect("commit tool call");
     memory
         .append_message(Message::user(tool_result("a", "wrote it")))
         .expect("tool result");
     memory
-        .commit_assistant_message(Message::assistant(ContentBlock::text("done")))
+        .commit_assistant_message(Message::assistant(ContentBlock::text("done")), None)
         .expect("final answer");
 
     memory.recover().expect("recover");
@@ -331,7 +337,7 @@ fn a_continuation_that_fails_or_crashes_before_committing_stays_continuable() {
         .begin_run("run-1".to_string(), Message::user(ContentBlock::text("go")))
         .expect("begin run");
     memory
-        .commit_assistant_message(Message::assistant(tool_use("a")))
+        .commit_assistant_message(Message::assistant(tool_use("a")), None)
         .expect("commit tool call");
     memory.recover().expect("recover");
     let recovered = memory.transcript().clone();
@@ -365,7 +371,7 @@ fn a_finished_continuation_ends_the_interrupted_turn() {
         .begin_run("run-1".to_string(), Message::user(ContentBlock::text("go")))
         .expect("begin run");
     memory
-        .commit_assistant_message(Message::assistant(tool_use("a")))
+        .commit_assistant_message(Message::assistant(tool_use("a")), None)
         .expect("commit tool call");
     memory.recover().expect("recover");
 
@@ -373,7 +379,10 @@ fn a_finished_continuation_ends_the_interrupted_turn() {
         .begin_continuation("run-2".to_string())
         .expect("continue");
     memory
-        .commit_assistant_message(Message::assistant(ContentBlock::text("checked; done")))
+        .commit_assistant_message(
+            Message::assistant(ContentBlock::text("checked; done")),
+            None,
+        )
         .expect("answer");
     assert_eq!(
         memory.current_run_delta(),
@@ -395,7 +404,7 @@ fn a_new_user_turn_does_not_forget_the_interrupted_one_if_it_fails() {
         .begin_run("run-1".to_string(), Message::user(ContentBlock::text("go")))
         .expect("begin run");
     memory
-        .commit_assistant_message(Message::assistant(tool_use("a")))
+        .commit_assistant_message(Message::assistant(tool_use("a")), None)
         .expect("commit tool call");
     memory.recover().expect("recover");
 
@@ -415,7 +424,7 @@ fn a_new_user_turn_does_not_forget_the_interrupted_one_if_it_fails() {
         )
         .expect("begin a new turn");
     memory
-        .commit_assistant_message(Message::assistant(ContentBlock::text("ok")))
+        .commit_assistant_message(Message::assistant(ContentBlock::text("ok")), None)
         .expect("answer");
     memory.finish_run().expect("finish");
     assert!(
@@ -478,4 +487,44 @@ fn memory_state_without_the_interrupted_marker_still_loads() {
         serde_json::from_value(serde_json::to_value(&marked).expect("serialize"))
             .expect("deserialize");
     assert!(round_trip.interrupted_turn);
+}
+
+#[test]
+fn accounting_follows_the_input_across_rollback_replay_and_continuation() {
+    let mut memory = AgentMemory::new(
+        "test",
+        Arc::new(VolatileRuntimeStore::new()),
+        AgentMemoryState::default(),
+    );
+    let message = Message::user(ContentBlock::text("same"));
+    memory.begin_run("a".into(), message.clone()).unwrap();
+    let id = memory.transcript().leaf().unwrap().clone();
+    let zero = crate::TokenUsage {
+        input_tokens: Some(0),
+        ..Default::default()
+    };
+    memory
+        .commit_assistant_message(Message::assistant(ContentBlock::text("a")), Some(&zero))
+        .unwrap();
+    memory.rollback_failed_run().unwrap();
+    memory.replay_run("b".into(), message.clone()).unwrap();
+    assert_eq!(memory.transcript().leaf(), Some(&id));
+    memory
+        .commit_assistant_message(Message::assistant(tool_use("x")), None)
+        .unwrap();
+    memory.recover().unwrap();
+    memory.begin_continuation("c".into()).unwrap();
+    memory
+        .commit_assistant_message(Message::assistant(ContentBlock::text("b")), Some(&zero))
+        .unwrap();
+    memory.finish_run().unwrap();
+    let accounting = memory.state().accounting.as_ref().unwrap();
+    assert_eq!(accounting.turn_id.entry_id, id);
+    assert_eq!(accounting.usage_samples, 2);
+    assert_eq!(accounting.usage.as_ref(), Some(&zero));
+    memory.begin_run("d".into(), message).unwrap();
+    let next = memory.state().accounting.as_ref().unwrap();
+    assert_ne!(next.turn_id.entry_id, id);
+    assert_eq!(next.usage_samples, 0);
+    assert_eq!(next.usage, None);
 }

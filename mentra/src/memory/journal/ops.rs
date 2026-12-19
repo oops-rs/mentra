@@ -42,6 +42,30 @@ impl AgentMemory {
     }
 
     pub fn begin_run(&mut self, run_id: String, user_message: Message) -> Result<(), RuntimeError> {
+        let item = transcript_item_from_message(user_message);
+        self.state.accounting = Some(crate::TurnAccounting::new(&self.agent_id, item.id.clone()));
+        self.open_run(run_id, item)
+    }
+
+    pub fn replay_run(
+        &mut self,
+        run_id: String,
+        user_message: Message,
+    ) -> Result<(), RuntimeError> {
+        let mut item = transcript_item_from_message(user_message);
+        if let Some(accounting) = &self.state.accounting
+            && self
+                .state
+                .transcript
+                .entry(&accounting.turn_id.entry_id)
+                .is_none()
+        {
+            item.id = accounting.turn_id.entry_id.clone();
+        }
+        self.open_run(run_id, item)
+    }
+
+    fn open_run(&mut self, run_id: String, item: TranscriptItem) -> Result<(), RuntimeError> {
         self.state.run = Some(RunMemoryState {
             run_id,
             baseline_transcript: self.state.transcript.clone(),
@@ -49,8 +73,8 @@ impl AgentMemory {
             child_dispatch_started: false,
         });
         self.state.pending_turn = None;
-        self.state.resumable_user_message = Some(user_message.clone());
-        self.push_transcript_item(transcript_item_from_message(user_message));
+        self.state.resumable_user_message = item.message.clone();
+        self.push_transcript_item(item);
         self.persist()
     }
 
@@ -102,16 +126,31 @@ impl AgentMemory {
         self.persist()
     }
 
-    pub fn clear_pending_turn(&mut self) -> Result<(), RuntimeError> {
+    /// Commit the normalized message and the report with the same state write.
+    /// Empty responses can still report usage, but do not add a message.
+    pub fn commit_assistant_message(
+        &mut self,
+        message: Message,
+        usage: Option<&crate::TokenUsage>,
+    ) -> Result<(), RuntimeError> {
+        if !message.content.is_empty() {
+            self.push_transcript_item(transcript_item_from_message(message));
+            if let Some(run) = &mut self.state.run {
+                run.assistant_committed = true;
+            }
+        }
         self.state.pending_turn = None;
-        self.persist()
+        self.persist_usage(usage)
     }
 
-    pub fn commit_assistant_message(&mut self, message: Message) -> Result<(), RuntimeError> {
-        self.push_transcript_item(transcript_item_from_message(message));
-        self.state.pending_turn = None;
-        if let Some(run) = &mut self.state.run {
-            run.assistant_committed = true;
+    fn persist_usage<'a>(
+        &mut self,
+        samples: impl IntoIterator<Item = &'a crate::TokenUsage>,
+    ) -> Result<(), RuntimeError> {
+        if let Some(accounting) = &mut self.state.accounting {
+            for sample in samples {
+                accounting.record(sample);
+            }
         }
         self.persist()
     }
@@ -271,6 +310,7 @@ impl AgentMemory {
         &mut self,
         base_revision: u64,
         outcome: CompactionOutcome,
+        usage: &[crate::TokenUsage],
     ) -> Result<bool, RuntimeError> {
         if self.state.revision != base_revision {
             return Ok(false);
@@ -278,7 +318,7 @@ impl AgentMemory {
         self.state.transcript = outcome.transcript;
         self.sync_history_cache();
         let _ = outcome.transcript_path;
-        self.persist()?;
+        self.persist_usage(usage)?;
         Ok(true)
     }
 

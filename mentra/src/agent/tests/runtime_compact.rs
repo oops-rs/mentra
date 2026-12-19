@@ -963,7 +963,7 @@ async fn remote_compaction_falls_back_to_local_on_empty_remote_response() {
         vec![model.clone()],
         vec![
             text_stream(&model.id, "first done"),
-            text_stream_with_usage(&model.id, "summary", local_usage),
+            text_stream_with_usage(&model.id, "summary", local_usage.clone()),
             text_stream(&model.id, "second done"),
         ],
     )
@@ -1038,6 +1038,9 @@ async fn remote_compaction_falls_back_to_local_on_empty_remote_response() {
         vec![[0, 0, 0, 0, 0, 0], [21, 5, 2, 1, 3, 4]],
         "reported-empty remote usage precedes local fallback usage"
     );
+    let checkpoint = agent.memory.state().accounting.as_ref().unwrap();
+    assert_eq!(checkpoint.usage_samples, 2);
+    assert_eq!(checkpoint.usage.as_ref(), Some(&local_usage));
 }
 
 #[tokio::test]

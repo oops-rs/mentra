@@ -223,6 +223,11 @@ impl Agent {
                 transcript_path: proposal.transcript_path,
                 transcript: proposal.transcript,
             },
+            if run_options.is_some() {
+                &provider_usage
+            } else {
+                &[]
+            },
         )?;
         if !applied {
             let _ =

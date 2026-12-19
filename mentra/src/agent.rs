@@ -1,3 +1,4 @@
+mod accounting;
 mod compact;
 mod config;
 mod deferred;
@@ -44,6 +45,7 @@ use crate::{
 
 pub(crate) use team::parse_task_input;
 
+pub use accounting::{TurnAccounting, TurnId};
 pub use config::{
     AgentConfig, AutoCompactTrigger, CompactionConfig, MemoryConfig, ProjectedToolResultBudget,
     SkillProfile, TaskConfig, TeamAutonomyConfig, TeamConfig, ToolProfile, ToolResultPagingConfig,

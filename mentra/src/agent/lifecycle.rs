@@ -6,6 +6,7 @@ use super::{Agent, AgentEvent, AgentStatus, TurnRunner};
 enum RunStart {
     /// With a new user message.
     UserTurn(Message),
+    Replay(Message),
     /// From the transcript's end, finishing an interrupted turn.
     Continuation,
 }
@@ -73,9 +74,8 @@ impl Agent {
             .memory
             .resumable_user_message()
             .ok_or(RuntimeError::NoResumableTurn)?
-            .content
             .clone();
-        self.run(content, options).await
+        self.drive_run(RunStart::Replay(content), options).await
     }
 
     /// Runs a user turn with explicit execution limits and cancellation settings.
@@ -115,6 +115,7 @@ impl Agent {
         let run_id = self.start_run_checkpoint()?;
         match start {
             RunStart::UserTurn(message) => self.memory.begin_run(run_id, message)?,
+            RunStart::Replay(message) => self.memory.replay_run(run_id, message)?,
             RunStart::Continuation => self.memory.begin_continuation(run_id)?,
         }
         self.mutate_snapshot(|snapshot| {
