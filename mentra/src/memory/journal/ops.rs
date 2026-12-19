@@ -109,6 +109,24 @@ impl AgentMemory {
         self.append_transcript_item(item)
     }
 
+    /// A whole accepted batch is charged before any of its members can start.
+    /// Never derive this count from tool events or surviving result blocks.
+    pub fn reserve_tools(&mut self, count: usize) -> Result<(), RuntimeError> {
+        let Some(accounting) = &mut self.state.accounting else {
+            return Ok(()); // Legacy turn without a trustworthy baseline.
+        };
+        let previous = accounting.tool_charges;
+        accounting.tool_charges = previous.saturating_add(count as u64);
+        if let Err(error) = self.persist() {
+            // The runner will settle the failed run with another memory write.
+            if let Some(accounting) = &mut self.state.accounting {
+                accounting.tool_charges = previous;
+            }
+            return Err(error);
+        }
+        Ok(())
+    }
+
     pub fn has_open_child_dispatch(&self) -> bool {
         self.state
             .run

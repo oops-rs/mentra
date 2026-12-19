@@ -128,7 +128,7 @@ impl<'a> ChildDispatch<'a> {
             return Err(exit);
         }
         self.runtime
-            .reserve_tool_calls(options, batch.execution_count())?;
+            .reserve_tool_calls(agent, options, batch.execution_count())?;
         let calls = batch.clone().into_calls();
         let parent_id = &self.active.call.id;
         for call in &calls {

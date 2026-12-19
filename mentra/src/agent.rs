@@ -608,6 +608,10 @@ impl Agent {
         self.memory.append_transcript_item(item)
     }
 
+    pub(crate) fn reserve_tools(&mut self, count: usize) -> Result<(), RuntimeError> {
+        self.memory.reserve_tools(count)
+    }
+
     pub(crate) fn start_child_tool_call(
         &mut self,
         item: TranscriptItem,

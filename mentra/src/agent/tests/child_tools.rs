@@ -529,6 +529,8 @@ async fn children_share_the_turn_budget_and_a_failure_cannot_replay_the_parent()
         )
         .await;
     assert!(matches!(outcome, Err(RuntimeError::ToolBudgetExceeded(2))));
+    let charged = agent.memory.state().accounting.clone().unwrap();
+    assert_eq!(charged.tool_charges, 2, "composer and first child only");
     assert_eq!(observed.lock().unwrap().results.len(), 1);
     assert_eq!(invocations.lock().unwrap().len(), 1);
     assert!(agent.has_interrupted_turn());
@@ -542,6 +544,7 @@ async fn children_share_the_turn_budget_and_a_failure_cannot_replay_the_parent()
         .unwrap();
     assert_eq!(invocations.lock().unwrap().len(), 1);
     assert_eq!(provider.recorded_requests().await.len(), 2);
+    assert_eq!(agent.memory.state().accounting.as_ref(), Some(&charged));
 }
 
 struct PendingApproval(Arc<Notify>);
@@ -909,6 +912,17 @@ async fn a_batch_runs_adjacent_parallel_children_together_and_keeps_call_order()
             &expected[2],
             &expected[3],
         ],
+    );
+    assert_eq!(
+        agent
+            .memory
+            .state()
+            .accounting
+            .as_ref()
+            .unwrap()
+            .tool_charges,
+        6,
+        "the parent and five children"
     );
     // Starts are journalled per batch, so each batch's starts precede its finishes.
     let phases = journal(agent.transcript())

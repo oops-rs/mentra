@@ -1813,6 +1813,17 @@ async fn run_options_tool_budget_blocks_second_tool_call() {
         .expect_err("tool budget should fail");
 
     assert!(matches!(error, RuntimeError::ToolBudgetExceeded(1)));
+    assert_eq!(
+        agent
+            .memory
+            .state()
+            .accounting
+            .as_ref()
+            .unwrap()
+            .tool_charges,
+        0,
+        "the rejected parallel batch reserved nothing"
+    );
     assert!(agent.history().is_empty());
 }
 

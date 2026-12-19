@@ -1054,6 +1054,17 @@ async fn terminating_call_creates_a_barrier_and_skips_the_scheduled_parallel_bat
         .await;
     assert!(matches!(result, Err(RuntimeError::EmptyAssistantResponse)));
 
+    assert_eq!(
+        agent
+            .memory
+            .state()
+            .accounting
+            .as_ref()
+            .unwrap()
+            .tool_charges,
+        3,
+        "no charge for a skipped batch"
+    );
     // probe_three's batch was scheduled after the terminating call and must
     // never have run.
     let log = log.lock().await.clone();

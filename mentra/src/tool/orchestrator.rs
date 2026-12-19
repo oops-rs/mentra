@@ -192,7 +192,7 @@ impl ToolRuntime {
             .into_iter();
 
         while let Some(batch) = batches.next() {
-            self.reserve_tool_calls(options, batch.execution_count())?;
+            self.reserve_tool_calls(agent, options, batch.execution_count())?;
             let executions = self.execute_batch(agent, options, batch, None).await?;
 
             let mut skip_reason = None;
@@ -264,6 +264,7 @@ impl ToolRuntime {
 
     fn reserve_tool_calls(
         &mut self,
+        agent: &mut Agent,
         options: &RunOptions,
         count: usize,
     ) -> Result<(), RuntimeError> {
@@ -272,6 +273,9 @@ impl ToolRuntime {
         if count > budget.saturating_sub(self.tool_calls) {
             return Err(RuntimeError::ToolBudgetExceeded(budget));
         }
+        // Both direct and composed calls pass this one reservation point.
+        // The budget resets per run. The durable turn survives continuation.
+        agent.reserve_tools(count)?;
         self.tool_calls += count;
         Ok(())
     }
