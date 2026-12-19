@@ -6128,6 +6128,13 @@ async fn a_registered_tool_can_relay_a_delegated_runs_usage_to_its_parent() {
         relayed.contains(&100),
         "the child's usage reached the parent's stream: {relayed:?}"
     );
+    let checkpoint = agent.turn_accounting().unwrap().unwrap();
+    assert_eq!(checkpoint.usage_samples, 1, "a relay must not double count");
+    let usage = checkpoint.usage.unwrap();
+    assert_eq!(
+        (usage.input_tokens, usage.output_tokens),
+        (Some(70), Some(30))
+    );
 }
 
 #[tokio::test]

@@ -79,6 +79,12 @@ struct RunFile {
 }
 
 #[derive(Serialize, Deserialize)]
+struct ChildTurn {
+    schema: u32,
+    child: crate::TurnId,
+}
+
+#[derive(Serialize, Deserialize)]
 struct ArchivedAccounting {
     schema: u32,
     checkpoint: crate::TurnAccounting,
@@ -139,6 +145,39 @@ impl AgentStore for FileRuntimeStore {
         memory: &AgentMemoryState,
     ) -> Result<(), RuntimeError> {
         self.save_memory(agent_id, memory)
+    }
+
+    fn link_turn(&self, parent: &crate::TurnId, child: &crate::TurnId) -> Result<(), RuntimeError> {
+        let path = self.turn_dir(parent).join("children").join(format!(
+            "{}.json",
+            fs_util::encode_component(child.entry_id.as_str())
+        ));
+        let record = ChildTurn {
+            schema: SCHEMA_VERSION,
+            child: child.clone(),
+        };
+        fs_util::atomic_replace(&path, to_pretty_json(&record)?.as_bytes())
+    }
+
+    fn delegated_turns(&self, parent: &crate::TurnId) -> Result<Vec<crate::TurnId>, RuntimeError> {
+        let dir = self.turn_dir(parent).join("children");
+        let files = match std::fs::read_dir(&dir) {
+            Ok(files) => files,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(store_error("list delegated turns", e)),
+        };
+        let mut children = Vec::new();
+        for entry in files {
+            let path = entry
+                .map_err(|e| store_error("read delegated turn", e))?
+                .path();
+            if path.extension().is_some_and(|ext| ext == "json") {
+                let data = std::fs::read_to_string(&path)
+                    .map_err(|e| store_error("read delegated turn", e))?;
+                children.push(parse_versioned::<ChildTurn>(&data, "delegated turn")?.child);
+            }
+        }
+        Ok(children)
     }
 
     fn current_accounting(
@@ -285,11 +324,14 @@ impl AgentStore for FileRuntimeStore {
 }
 
 impl FileRuntimeStore {
-    fn accounting_path(&self, id: &crate::TurnId) -> std::path::PathBuf {
+    fn turn_dir(&self, id: &crate::TurnId) -> std::path::PathBuf {
         self.agent_dir(&id.agent_id)
             .join("turns")
             .join(fs_util::encode_component(id.entry_id.as_str()))
-            .join("accounting.json")
+    }
+
+    fn accounting_path(&self, id: &crate::TurnId) -> std::path::PathBuf {
+        self.turn_dir(id).join("accounting.json")
     }
 
     fn save_record(&self, record: &PersistedAgentRecord) -> Result<(), RuntimeError> {

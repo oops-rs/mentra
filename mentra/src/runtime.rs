@@ -1,3 +1,4 @@
+mod accounting;
 mod builder;
 pub(crate) mod control;
 mod error;
@@ -759,7 +760,7 @@ impl Runtime {
         &self,
         agent_id: &str,
     ) -> Result<Option<crate::TurnAccounting>, RuntimeError> {
-        self.handle.persistence.store.current_accounting(agent_id)
+        self.handle.read_accounting(agent_id, None)
     }
 
     /// Read a specific turn, even after later turns, compaction or restart.
@@ -768,13 +769,7 @@ impl Runtime {
         &self,
         id: &crate::TurnId,
     ) -> Result<Option<crate::TurnAccounting>, RuntimeError> {
-        let Some(latest) = self.latest_turn_accounting(&id.agent_id)? else {
-            return Ok(None);
-        };
-        if latest.turn_id == *id {
-            return Ok(Some(latest));
-        }
-        self.handle.persistence.store.archived_accounting(id)
+        self.handle.read_accounting(&id.agent_id, Some(id))
     }
 
     /// Restores every persisted agent that belongs to the provided runtime identifier.

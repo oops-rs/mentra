@@ -90,6 +90,14 @@ pub trait AgentStore: Send + Sync {
         agent_id: &str,
         memory: &AgentMemoryState,
     ) -> Result<(), RuntimeError>;
+    /// Associate a delegated turn with its accounting parent before dispatch.
+    /// Re-registering the same pair must be idempotent.
+    #[doc(hidden)]
+    fn link_turn(&self, parent: &crate::TurnId, child: &crate::TurnId) -> Result<(), RuntimeError>;
+    /// Direct contributors to this turn's reported usage.
+    #[doc(hidden)]
+    fn delegated_turns(&self, parent: &crate::TurnId) -> Result<Vec<crate::TurnId>, RuntimeError>;
+
     /// Read the agent's own checkpoint, without recovering or leasing it.
     #[doc(hidden)]
     fn current_accounting(

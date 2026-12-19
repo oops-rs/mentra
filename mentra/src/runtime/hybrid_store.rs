@@ -257,6 +257,14 @@ impl AgentStore for HybridRuntimeStore {
         self.inner.delete_agent(agent_id)
     }
 
+    fn link_turn(&self, parent: &crate::TurnId, child: &crate::TurnId) -> Result<(), RuntimeError> {
+        self.inner.link_turn(parent, child)
+    }
+
+    fn delegated_turns(&self, parent: &crate::TurnId) -> Result<Vec<crate::TurnId>, RuntimeError> {
+        self.inner.delegated_turns(parent)
+    }
+
     fn current_accounting(
         &self,
         agent_id: &str,

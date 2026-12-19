@@ -467,6 +467,12 @@ impl SqliteRuntimeStore {
                 state_json TEXT NOT NULL,
                 updated_at INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS turn_delegations (
+                agent_id TEXT NOT NULL,
+                entry_id TEXT NOT NULL,
+                child_json TEXT NOT NULL,
+                PRIMARY KEY (agent_id, entry_id, child_json)
+            );
             CREATE TABLE IF NOT EXISTS turn_accounting (
                 agent_id TEXT NOT NULL,
                 entry_id TEXT NOT NULL,
@@ -851,6 +857,27 @@ impl AgentStore for SqliteRuntimeStore {
         tx.commit().map_err(sqlite_error)
     }
 
+    fn link_turn(&self, parent: &crate::TurnId, child: &crate::TurnId) -> Result<(), RuntimeError> {
+        self.open()?.execute(
+            "INSERT OR IGNORE INTO turn_delegations (agent_id,entry_id,child_json) VALUES (?1,?2,?3)",
+            params![parent.agent_id,parent.entry_id.as_str(),to_json(child)?],
+        ).map_err(sqlite_error)?;
+        Ok(())
+    }
+
+    fn delegated_turns(&self, parent: &crate::TurnId) -> Result<Vec<crate::TurnId>, RuntimeError> {
+        let conn = self.open()?;
+        let mut stmt = conn
+            .prepare("SELECT child_json FROM turn_delegations WHERE agent_id=?1 AND entry_id=?2")
+            .map_err(sqlite_error)?;
+        stmt.query_map(params![parent.agent_id, parent.entry_id.as_str()], |r| {
+            r.get::<_, String>(0)
+        })
+        .map_err(sqlite_error)?
+        .map(|row| from_json(&row.map_err(sqlite_error)?))
+        .collect()
+    }
+
     fn current_accounting(
         &self,
         agent_id: &str,
@@ -976,6 +1003,11 @@ impl AgentStore for SqliteRuntimeStore {
             .map_err(sqlite_error)?;
             conn.execute(
                 "DELETE FROM turn_accounting WHERE agent_id = ?1",
+                params![agent_id],
+            )
+            .map_err(sqlite_error)?;
+            conn.execute(
+                "DELETE FROM turn_delegations WHERE agent_id = ?1",
                 params![agent_id],
             )
             .map_err(sqlite_error)?;

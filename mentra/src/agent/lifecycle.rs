@@ -96,7 +96,7 @@ impl Agent {
     async fn drive_run(
         &mut self,
         start: RunStart,
-        options: RunOptions,
+        mut options: RunOptions,
     ) -> Result<Message, RuntimeError> {
         self.idle_requested = false;
         // The caller can drop the run future while keeping this Agent. The
@@ -117,6 +117,9 @@ impl Agent {
             RunStart::UserTurn(message) => self.memory.begin_run(run_id, message)?,
             RunStart::Replay(message) => self.memory.replay_run(run_id, message)?,
             RunStart::Continuation => self.memory.begin_continuation(run_id)?,
+        }
+        if let Some(checkpoint) = &self.memory.state().accounting {
+            self.runtime.enter_turn(&mut options, &checkpoint.turn_id)?;
         }
         self.mutate_snapshot(|snapshot| {
             snapshot.run_generation = snapshot.run_generation.saturating_add(1);

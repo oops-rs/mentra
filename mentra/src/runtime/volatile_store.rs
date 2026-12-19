@@ -91,6 +91,7 @@ struct LeaseEntry {
 struct VolatileState {
     agents: HashMap<String, PersistedAgentRecord>,
     agent_memory: HashMap<String, AgentMemoryState>,
+    delegated_turns: HashMap<crate::TurnId, std::collections::HashSet<crate::TurnId>>,
     archived_accounting: HashMap<crate::TurnId, crate::TurnAccounting>,
     agent_order: Vec<String>,
     runs: HashMap<String, RunRecord>,
@@ -223,6 +224,9 @@ impl AgentStore for VolatileRuntimeStore {
         state.agents.remove(agent_id);
         state.agent_memory.remove(agent_id);
         state
+            .delegated_turns
+            .retain(|id, _| id.agent_id != agent_id);
+        state
             .archived_accounting
             .retain(|id, _| id.agent_id != agent_id);
         // The order list is what listing iterates; leaving the id in it turns
@@ -230,6 +234,26 @@ impl AgentStore for VolatileRuntimeStore {
         state.agent_order.retain(|id| id != agent_id);
         state.permissions.clear_session(agent_id);
         Ok(())
+    }
+
+    fn link_turn(&self, parent: &crate::TurnId, child: &crate::TurnId) -> Result<(), RuntimeError> {
+        self.lock()
+            .delegated_turns
+            .entry(parent.clone())
+            .or_default()
+            .insert(child.clone());
+        Ok(())
+    }
+
+    fn delegated_turns(&self, parent: &crate::TurnId) -> Result<Vec<crate::TurnId>, RuntimeError> {
+        Ok(self
+            .lock()
+            .delegated_turns
+            .get(parent)
+            .into_iter()
+            .flatten()
+            .cloned()
+            .collect())
     }
 
     fn current_accounting(

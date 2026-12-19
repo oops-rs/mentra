@@ -46,7 +46,18 @@ impl TurnAccounting {
     }
 
     pub(crate) fn record(&mut self, sample: &TokenUsage) {
-        self.usage_samples = self.usage_samples.saturating_add(1);
+        self.add_usage(sample, 1);
+    }
+
+    pub(crate) fn include_delegated(&mut self, contribution: &Self) {
+        // RunOptions::child shares usage and resets the tool budget.
+        if let Some(sample) = &contribution.usage {
+            self.add_usage(sample, contribution.usage_samples);
+        }
+    }
+
+    fn add_usage(&mut self, sample: &TokenUsage, count: u64) {
+        self.usage_samples = self.usage_samples.saturating_add(count);
         let totals = self.usage.get_or_insert_default();
         fn add(total: &mut Option<u64>, value: Option<u64>) {
             if let Some(n) = value {

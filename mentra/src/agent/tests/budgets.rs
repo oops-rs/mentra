@@ -715,6 +715,13 @@ async fn parent_cancellation_reaches_the_delegated_subagent() {
         "the child stopped at its own round boundary; without the shared token it would \
          have run a second round before the parent ever saw the cancellation"
     );
+    let checkpoint = agent.turn_accounting().unwrap().unwrap();
+    assert_eq!(checkpoint.usage, Some(usage(2, 2)));
+    assert_eq!(checkpoint.usage_samples, 2);
+    assert_eq!(
+        checkpoint.tool_charges, 1,
+        "the child's tool has its own budget"
+    );
 }
 
 #[tokio::test]
@@ -758,6 +765,17 @@ async fn delegated_usage_reports_reach_the_parent_event_stream() {
         totals,
         vec![60, 50, 10],
         "the parent's stream carries the delegated round's usage between its own two rounds"
+    );
+    let checkpoint = agent.turn_accounting().unwrap().unwrap();
+    assert_eq!(checkpoint.usage, Some(usage(75, 45)));
+    assert_eq!(checkpoint.usage_samples, 3);
+    assert_eq!(checkpoint.tool_charges, 1);
+    assert_eq!(
+        runtime
+            .turn_accounting(&checkpoint.turn_id)
+            .unwrap()
+            .as_ref(),
+        Some(&checkpoint)
     );
     assert_eq!(
         totals.iter().sum::<u64>(),
