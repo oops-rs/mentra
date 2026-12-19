@@ -467,6 +467,12 @@ impl SqliteRuntimeStore {
                 state_json TEXT NOT NULL,
                 updated_at INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS turn_accounting (
+                agent_id TEXT NOT NULL,
+                entry_id TEXT NOT NULL,
+                checkpoint TEXT NOT NULL,
+                PRIMARY KEY (agent_id, entry_id)
+            );
             CREATE TABLE IF NOT EXISTS agent_runs (
                 id TEXT PRIMARY KEY,
                 agent_id TEXT NOT NULL,
@@ -845,6 +851,42 @@ impl AgentStore for SqliteRuntimeStore {
         tx.commit().map_err(sqlite_error)
     }
 
+    fn current_accounting(
+        &self,
+        agent_id: &str,
+    ) -> Result<Option<crate::TurnAccounting>, RuntimeError> {
+        let json: Option<String> = self.open()?.query_row(
+            "SELECT json_extract(state_json, '$.accounting') FROM agent_memory WHERE agent_id = ?1",
+            [agent_id], |row| row.get(0)
+        ).optional().map_err(sqlite_error)?.flatten();
+        json.as_deref().map(from_json).transpose()
+    }
+
+    fn archive_accounting(&self, checkpoint: &crate::TurnAccounting) -> Result<(), RuntimeError> {
+        let id = &checkpoint.turn_id;
+        self.open()?.execute(
+            "INSERT OR REPLACE INTO turn_accounting (agent_id, entry_id, checkpoint) VALUES (?1, ?2, ?3)",
+            params![id.agent_id, id.entry_id.as_str(), to_json(checkpoint)?],
+        ).map_err(sqlite_error)?;
+        Ok(())
+    }
+
+    fn archived_accounting(
+        &self,
+        id: &crate::TurnId,
+    ) -> Result<Option<crate::TurnAccounting>, RuntimeError> {
+        let json: Option<String> = self
+            .open()?
+            .query_row(
+                "SELECT checkpoint FROM turn_accounting WHERE agent_id = ?1 AND entry_id = ?2",
+                params![id.agent_id, id.entry_id.as_str()],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(sqlite_error)?;
+        json.as_deref().map(from_json).transpose()
+    }
+
     fn load_agent(&self, agent_id: &str) -> Result<Option<LoadedAgentState>, RuntimeError> {
         let conn = self.open()?;
         let record = conn
@@ -929,6 +971,11 @@ impl AgentStore for SqliteRuntimeStore {
         let result = (|| -> Result<(), RuntimeError> {
             conn.execute(
                 "DELETE FROM agent_memory WHERE agent_id = ?1",
+                params![agent_id],
+            )
+            .map_err(sqlite_error)?;
+            conn.execute(
+                "DELETE FROM turn_accounting WHERE agent_id = ?1",
                 params![agent_id],
             )
             .map_err(sqlite_error)?;

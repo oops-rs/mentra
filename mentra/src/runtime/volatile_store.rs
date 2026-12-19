@@ -91,6 +91,7 @@ struct LeaseEntry {
 struct VolatileState {
     agents: HashMap<String, PersistedAgentRecord>,
     agent_memory: HashMap<String, AgentMemoryState>,
+    archived_accounting: HashMap<crate::TurnId, crate::TurnAccounting>,
     agent_order: Vec<String>,
     runs: HashMap<String, RunRecord>,
     next_run_id: u64,
@@ -221,11 +222,39 @@ impl AgentStore for VolatileRuntimeStore {
         let mut state = self.lock();
         state.agents.remove(agent_id);
         state.agent_memory.remove(agent_id);
+        state
+            .archived_accounting
+            .retain(|id, _| id.agent_id != agent_id);
         // The order list is what listing iterates; leaving the id in it turns
         // a deleted agent into an entry that cannot be loaded.
         state.agent_order.retain(|id| id != agent_id);
         state.permissions.clear_session(agent_id);
         Ok(())
+    }
+
+    fn current_accounting(
+        &self,
+        agent_id: &str,
+    ) -> Result<Option<crate::TurnAccounting>, RuntimeError> {
+        Ok(self
+            .lock()
+            .agent_memory
+            .get(agent_id)
+            .and_then(|m| m.accounting.clone()))
+    }
+
+    fn archive_accounting(&self, checkpoint: &crate::TurnAccounting) -> Result<(), RuntimeError> {
+        self.lock()
+            .archived_accounting
+            .insert(checkpoint.turn_id.clone(), checkpoint.clone());
+        Ok(())
+    }
+
+    fn archived_accounting(
+        &self,
+        id: &crate::TurnId,
+    ) -> Result<Option<crate::TurnAccounting>, RuntimeError> {
+        Ok(self.lock().archived_accounting.get(id).cloned())
     }
 
     fn load_agent(&self, agent_id: &str) -> Result<Option<LoadedAgentState>, RuntimeError> {

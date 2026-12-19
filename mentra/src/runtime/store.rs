@@ -90,6 +90,21 @@ pub trait AgentStore: Send + Sync {
         agent_id: &str,
         memory: &AgentMemoryState,
     ) -> Result<(), RuntimeError>;
+    /// Read the agent's own checkpoint, without recovering or leasing it.
+    #[doc(hidden)]
+    fn current_accounting(
+        &self,
+        agent_id: &str,
+    ) -> Result<Option<crate::TurnAccounting>, RuntimeError>;
+    /// Copy the current checkpoint before a new user turn replaces it.
+    #[doc(hidden)]
+    fn archive_accounting(&self, checkpoint: &crate::TurnAccounting) -> Result<(), RuntimeError>;
+    /// Look up a previous checkpoint by its original user entry.
+    #[doc(hidden)]
+    fn archived_accounting(
+        &self,
+        id: &crate::TurnId,
+    ) -> Result<Option<crate::TurnAccounting>, RuntimeError>;
     fn load_agent(&self, agent_id: &str) -> Result<Option<LoadedAgentState>, RuntimeError>;
     /// Removes an agent's record, persisted memory, and session-scoped
     /// permission rules.

@@ -42,6 +42,12 @@ impl AgentMemory {
     }
 
     pub fn begin_run(&mut self, run_id: String, user_message: Message) -> Result<(), RuntimeError> {
+        // Only the current checkpoint travels with each state write. Archive
+        // its already committed value before replacing it. A crash between
+        // the copies is harmless: readers always prefer the current value.
+        if let Some(previous) = &self.state.accounting {
+            self.store.archive_accounting(previous)?;
+        }
         let item = transcript_item_from_message(user_message);
         self.state.accounting = Some(crate::TurnAccounting::new(&self.agent_id, item.id.clone()));
         self.open_run(run_id, item)

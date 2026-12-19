@@ -78,6 +78,12 @@ struct RunFile {
     baseline: TranscriptShape,
 }
 
+#[derive(Serialize, Deserialize)]
+struct ArchivedAccounting {
+    schema: u32,
+    checkpoint: crate::TurnAccounting,
+}
+
 impl AgentStore for FileRuntimeStore {
     fn prepare_recovery(&self) -> Result<(), RuntimeError> {
         // With the SQLite store compiled out, an existing runtime.sqlite in
@@ -133,6 +139,52 @@ impl AgentStore for FileRuntimeStore {
         memory: &AgentMemoryState,
     ) -> Result<(), RuntimeError> {
         self.save_memory(agent_id, memory)
+    }
+
+    fn current_accounting(
+        &self,
+        agent_id: &str,
+    ) -> Result<Option<crate::TurnAccounting>, RuntimeError> {
+        // state.json is the commit point. Reading the checkpoint never
+        // requires replaying the transcript or preparing recovery.
+        #[derive(Deserialize)]
+        struct Head {
+            accounting: Option<crate::TurnAccounting>,
+        }
+        let dir = self.agent_dir(agent_id);
+        if !dir
+            .join(AGENT_FILE)
+            .try_exists()
+            .map_err(|e| store_error("check agent", e))?
+        {
+            return Ok(None);
+        }
+        let data = fs_util::read_optional(&dir.join(STATE_FILE))?
+            .ok_or_else(|| RuntimeError::Store(format!("Missing state for '{agent_id}'")))?;
+        Ok(parse_versioned::<Head>(&data, STATE_FILE)?.accounting)
+    }
+
+    fn archive_accounting(&self, checkpoint: &crate::TurnAccounting) -> Result<(), RuntimeError> {
+        let file = ArchivedAccounting {
+            schema: SCHEMA_VERSION,
+            checkpoint: checkpoint.clone(),
+        };
+        fs_util::atomic_replace(
+            &self.accounting_path(&checkpoint.turn_id),
+            to_pretty_json(&file)?.as_bytes(),
+        )
+    }
+
+    fn archived_accounting(
+        &self,
+        id: &crate::TurnId,
+    ) -> Result<Option<crate::TurnAccounting>, RuntimeError> {
+        fs_util::read_optional(&self.accounting_path(id))?
+            .map(|data| {
+                parse_versioned::<ArchivedAccounting>(&data, "turn accounting")
+                    .map(|f| f.checkpoint)
+            })
+            .transpose()
     }
 
     fn load_agent(&self, agent_id: &str) -> Result<Option<LoadedAgentState>, RuntimeError> {
@@ -233,6 +285,13 @@ impl AgentStore for FileRuntimeStore {
 }
 
 impl FileRuntimeStore {
+    fn accounting_path(&self, id: &crate::TurnId) -> std::path::PathBuf {
+        self.agent_dir(&id.agent_id)
+            .join("turns")
+            .join(fs_util::encode_component(id.entry_id.as_str()))
+            .join("accounting.json")
+    }
+
     fn save_record(&self, record: &PersistedAgentRecord) -> Result<(), RuntimeError> {
         let path = self.agent_dir(&record.id).join(AGENT_FILE);
         let now = now_secs() as u64;

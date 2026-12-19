@@ -563,6 +563,12 @@ impl Agent {
         self.runtime.tool_audience()
     }
 
+    /// A non-consuming snapshot for the most recently opened user turn.
+    /// Branching does not rewind charges. None means there is no checkpoint.
+    pub fn turn_accounting(&self) -> Result<Option<TurnAccounting>, RuntimeError> {
+        self.runtime.persistence.store.current_accounting(self.id())
+    }
+
     /// Returns the committed transcript history.
     pub fn history(&self) -> &[Message] {
         self.memory.history()

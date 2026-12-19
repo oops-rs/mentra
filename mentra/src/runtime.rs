@@ -753,6 +753,30 @@ impl Runtime {
         Agent::from_loaded(self.handle.with_tool_audience(audience), state, provider)
     }
 
+    /// Read the latest durable user turn without resuming or acquiring the agent.
+    /// A legacy record, a missing agent, or an agent with no turns returns None.
+    pub fn latest_turn_accounting(
+        &self,
+        agent_id: &str,
+    ) -> Result<Option<crate::TurnAccounting>, RuntimeError> {
+        self.handle.persistence.store.current_accounting(agent_id)
+    }
+
+    /// Read a specific turn, even after later turns, compaction or restart.
+    /// Reads are non-consuming. An unknown turn returns None.
+    pub fn turn_accounting(
+        &self,
+        id: &crate::TurnId,
+    ) -> Result<Option<crate::TurnAccounting>, RuntimeError> {
+        let Some(latest) = self.latest_turn_accounting(&id.agent_id)? else {
+            return Ok(None);
+        };
+        if latest.turn_id == *id {
+            return Ok(Some(latest));
+        }
+        self.handle.persistence.store.archived_accounting(id)
+    }
+
     /// Restores every persisted agent that belongs to the provided runtime identifier.
     pub fn resume(&self, runtime_identifier: &str) -> Result<Vec<Agent>, RuntimeError> {
         self.resume_with_audience(runtime_identifier, None)

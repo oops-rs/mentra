@@ -671,6 +671,12 @@ impl Session {
         self.finish_turn(turn, result)
     }
 
+    /// Accounting for the most recently opened user turn, including after recovery.
+    /// Its identity outlives this session handle.
+    pub fn turn_accounting(&self) -> Result<Option<crate::TurnAccounting>, RuntimeError> {
+        self.agent.turn_accounting()
+    }
+
     /// Returns the agent's canonical transcript for UI reconstruction.
     pub fn replay(&self) -> &AgentTranscript {
         self.agent.transcript()

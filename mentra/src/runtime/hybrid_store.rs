@@ -257,6 +257,24 @@ impl AgentStore for HybridRuntimeStore {
         self.inner.delete_agent(agent_id)
     }
 
+    fn current_accounting(
+        &self,
+        agent_id: &str,
+    ) -> Result<Option<crate::TurnAccounting>, RuntimeError> {
+        self.inner.current_accounting(agent_id)
+    }
+
+    fn archive_accounting(&self, checkpoint: &crate::TurnAccounting) -> Result<(), RuntimeError> {
+        self.inner.archive_accounting(checkpoint)
+    }
+
+    fn archived_accounting(
+        &self,
+        id: &crate::TurnId,
+    ) -> Result<Option<crate::TurnAccounting>, RuntimeError> {
+        self.inner.archived_accounting(id)
+    }
+
     fn load_agent(&self, agent_id: &str) -> Result<Option<LoadedAgentState>, RuntimeError> {
         self.inner.load_agent(agent_id)
     }
