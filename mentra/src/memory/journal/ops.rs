@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
+use std::{collections::BTreeMap, sync::Arc};
 
 use crate::{
     Message,
@@ -12,12 +12,6 @@ use super::{
     snapshot::AgentSnapshotMemoryView,
     state::{AgentMemoryState, PendingTurnState, RunMemoryState},
 };
-
-#[derive(Debug, Clone)]
-pub(crate) struct CompactionOutcome {
-    pub transcript_path: PathBuf,
-    pub transcript: AgentTranscript,
-}
 
 pub(crate) struct AgentMemory {
     agent_id: String,
@@ -118,19 +112,12 @@ impl AgentMemory {
     /// A whole accepted batch is charged before any of its members can start.
     /// Never derive this count from tool events or surviving result blocks.
     pub fn reserve_tools(&mut self, count: usize) -> Result<(), RuntimeError> {
-        let Some(accounting) = &mut self.state.accounting else {
+        if self.state.accounting.is_none() {
             return Ok(()); // Legacy turn without a trustworthy baseline.
-        };
-        let previous = accounting.tool_charges;
-        accounting.tool_charges = previous.saturating_add(count as u64);
-        if let Err(error) = self.persist() {
-            // The runner will settle the failed run with another memory write.
-            if let Some(accounting) = &mut self.state.accounting {
-                accounting.tool_charges = previous;
-            }
-            return Err(error);
         }
-        Ok(())
+        self.persist_accounting(|accounting| {
+            accounting.tool_charges = accounting.tool_charges.saturating_add(count as u64);
+        })
     }
 
     pub fn has_open_child_dispatch(&self) -> bool {
@@ -157,34 +144,60 @@ impl AgentMemory {
         message: Message,
         usage: Option<&crate::TokenUsage>,
     ) -> Result<(), RuntimeError> {
-        if !message.content.is_empty() {
+        let pending = self.state.pending_turn.take();
+        let append = !message.content.is_empty();
+        let was_committed = self
+            .state
+            .run
+            .as_ref()
+            .is_some_and(|run| run.assistant_committed);
+        if append {
             self.push_transcript_item(transcript_item_from_message(message));
             if let Some(run) = &mut self.state.run {
                 run.assistant_committed = true;
             }
         }
-        self.state.pending_turn = None;
-        self.persist_usage(usage)
+        if let Err(error) = self.persist_usage(usage) {
+            self.state.pending_turn = pending;
+            if append {
+                self.state.transcript.discard_uncommitted_leaf();
+                self.history_cache.pop();
+                if let Some(run) = &mut self.state.run {
+                    run.assistant_committed = was_committed;
+                }
+            }
+            return Err(error);
+        }
+        Ok(())
     }
 
     fn persist_usage<'a>(
         &mut self,
         samples: impl IntoIterator<Item = &'a crate::TokenUsage>,
     ) -> Result<(), RuntimeError> {
-        if let Some(accounting) = &mut self.state.accounting {
+        self.persist_accounting(|accounting| {
             for sample in samples {
                 accounting.record(sample);
             }
-        }
-        self.persist()
+        })
     }
 
-    #[cfg(test)]
-    pub fn compact(&mut self, outcome: CompactionOutcome) -> Result<(), RuntimeError> {
-        self.state.transcript = outcome.transcript;
-        self.sync_history_cache();
-        let _ = outcome.transcript_path;
-        self.persist()
+    /// Restore rejected charges before the failure path persists the journal again.
+    fn persist_accounting(
+        &mut self,
+        update: impl FnOnce(&mut crate::TurnAccounting),
+    ) -> Result<(), RuntimeError> {
+        let revision = self.state.revision;
+        let previous = self.state.accounting.clone();
+        if let Some(accounting) = &mut self.state.accounting {
+            update(accounting);
+        }
+        if let Err(error) = self.persist() {
+            self.state.revision = revision;
+            self.state.accounting = previous;
+            return Err(error);
+        }
+        Ok(())
     }
 
     pub fn rollback_failed_run(&mut self) -> Result<(), RuntimeError> {
@@ -333,16 +346,18 @@ impl AgentMemory {
     pub fn try_apply_compaction(
         &mut self,
         base_revision: u64,
-        outcome: CompactionOutcome,
+        transcript: AgentTranscript,
         usage: &[crate::TokenUsage],
     ) -> Result<bool, RuntimeError> {
         if self.state.revision != base_revision {
             return Ok(false);
         }
-        self.state.transcript = outcome.transcript;
+        let previous = std::mem::replace(&mut self.state.transcript, transcript);
+        if let Err(error) = self.persist_usage(usage) {
+            self.state.transcript = previous;
+            return Err(error);
+        }
         self.sync_history_cache();
-        let _ = outcome.transcript_path;
-        self.persist_usage(usage)?;
         Ok(true)
     }
 

@@ -277,6 +277,12 @@ impl AgentTranscript {
         self.items.push(item);
     }
 
+    /// Undo a staged append that the store refused. Unlike branching, this
+    /// cannot leave an uncommitted entry in the archive.
+    pub(crate) fn discard_uncommitted_leaf(&mut self) {
+        self.items.pop();
+    }
+
     pub fn to_messages(&self) -> Vec<Message> {
         self.items
             .iter()

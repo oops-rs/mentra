@@ -4,7 +4,7 @@ use serde_json::json;
 
 use crate::{
     AgentTranscript, ContentBlock, Message, Role, TranscriptItem, TranscriptKind,
-    memory::journal::{AgentMemory, AgentMemoryState, CompactionOutcome, PendingTurnState},
+    memory::journal::{AgentMemory, AgentMemoryState, PendingTurnState},
     runtime::VolatileRuntimeStore,
 };
 
@@ -66,17 +66,23 @@ fn rollback_and_compaction_update_memory_state() {
     memory
         .append_message(Message::user(ContentBlock::text("after")))
         .expect("append");
-    let path = std::env::temp_dir().join("compacted.jsonl");
-    memory
-        .compact(CompactionOutcome {
-            transcript_path: path.clone(),
-            transcript: AgentTranscript::from_messages(vec![Message::user(ContentBlock::text(
-                "summary",
-            ))]),
-        })
-        .expect("compact");
+    let replacement =
+        AgentTranscript::from_messages(vec![Message::user(ContentBlock::text("summary"))]);
+    let revision = memory.revision();
+    let usage = [crate::TokenUsage::default()];
+    assert!(
+        !memory
+            .try_apply_compaction(revision - 1, replacement.clone(), &usage)
+            .unwrap()
+    );
+    assert_eq!(memory.state().accounting.as_ref().unwrap().usage_samples, 0);
+    assert!(
+        memory
+            .try_apply_compaction(revision, replacement, &usage)
+            .unwrap()
+    );
+    assert_eq!(memory.state().accounting.as_ref().unwrap().usage_samples, 1);
     assert_eq!(memory.transcript().len(), 1);
-    let _ = path;
 }
 
 // M3: `append_message_with_details` is an additive counterpart to

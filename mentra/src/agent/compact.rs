@@ -1,6 +1,5 @@
 use std::borrow::Cow;
 
-use crate::memory::journal::CompactionOutcome;
 use crate::{
     ContentBlock, Message,
     agent::AgentEvent,
@@ -206,7 +205,7 @@ impl Agent {
         else {
             return Ok(None);
         };
-        let transcript_path = proposal.transcript_path.clone();
+        let transcript_path = proposal.transcript_path;
         let replaced_items = proposal.replaced_items;
         let preserved_items = proposal.preserved_items;
         let summary = proposal.summary.clone();
@@ -219,10 +218,7 @@ impl Agent {
             })?;
         let applied = self.memory.try_apply_compaction(
             base_revision,
-            CompactionOutcome {
-                transcript_path: proposal.transcript_path,
-                transcript: proposal.transcript,
-            },
+            proposal.transcript,
             if run_options.is_some() {
                 &provider_usage
             } else {

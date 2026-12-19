@@ -145,3 +145,42 @@ async fn identical_prompts_are_distinct_durable_turns() {
 
 #[path = "turn_accounting/crash.rs"]
 mod crash;
+
+#[cfg(feature = "store-sqlite")]
+#[tokio::test]
+async fn failed_response_write_cannot_publish_a_sample_through_rollback() {
+    use mentra::runtime::SqliteRuntimeStore;
+    let dir = Temp::new();
+    let path = dir.0.join("fault.sqlite");
+    let usage = TokenUsage {
+        input_tokens: Some(7),
+        ..TokenUsage::default()
+    };
+    let rt = runtime(
+        SqliteRuntimeStore::new(&path),
+        vec![
+            response(ContentBlock::text("first"), Some(usage.clone())),
+            response(ContentBlock::text("accepted"), Some(usage.clone())),
+        ],
+    );
+    let mut agent = rt.spawn("commit", model()).unwrap();
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER refuse_assistant BEFORE UPDATE ON agent_memory
+        WHEN json_extract(NEW.state_json,'$.run.assistant_committed')=1
+        BEGIN SELECT RAISE(ABORT,'refuse-commit'); END;",
+    )
+    .unwrap();
+    let err = agent.send(input()).await.unwrap_err();
+    assert!(err.to_string().contains("refuse-commit"));
+    let failed = agent.turn_accounting().unwrap().unwrap();
+    assert!(agent.history().is_empty());
+    assert_eq!(failed.usage_samples, 0);
+    assert_eq!(failed.usage, None);
+    db.execute_batch("DROP TRIGGER refuse_assistant").unwrap();
+    agent.resume().await.unwrap();
+    let resumed = agent.turn_accounting().unwrap().unwrap();
+    assert_eq!(resumed.turn_id, failed.turn_id);
+    assert_eq!(resumed.usage_samples, 1);
+    assert_eq!(resumed.usage, Some(usage));
+}
