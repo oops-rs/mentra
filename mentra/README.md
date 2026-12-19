@@ -1238,6 +1238,57 @@ Override these defaults when needed:
 - use `Runtime::builder().with_store(...)` for the SQLite store
 - customize `AgentConfig::task.tasks_dir`, `AgentConfig::team.team_dir`, and `AgentConfig::compaction.transcript_dir` for task, team, and transcript storage
 
+## Recoverable turn accounting
+
+Keep the agent ID when opening a conversation. A host can read the latest
+checkpoint without resuming the agent, then keep the returned `TurnId` to
+look up that specific turn after later inputs or a process restart.
+
+```rust,no_run
+use mentra::{Runtime, TurnAccounting, TurnId, error::RuntimeError};
+
+fn read_turn(runtime: &Runtime, agent_id: &str) -> Result<Option<TurnAccounting>, RuntimeError> {
+    let Some(latest) = runtime.latest_turn_accounting(agent_id)? else {
+        return Ok(None);
+    };
+    let id: TurnId = latest.turn_id;
+    runtime.turn_accounting(&id)
+}
+```
+
+`Agent::turn_accounting()` and `Session::turn_accounting()` read the same
+latest checkpoint. Each new user input gets a distinct key consisting of
+the agent ID and original user entry ID. Explicit replay and interrupted
+continuation retain the logical key across run attempts. Branching and
+compacting the conversation do not refund spending. A missing or legacy
+checkpoint returns `None`. A checkpoint with `usage: None` has no reported
+sample. A zero report has `usage: Some(...)` and increments `usage_samples`.
+
+- **Replace the saved total for that key on each read.** Do not add events
+  or earlier snapshots to it. Provider fields are summed independently,
+  saturating at their integer limits. Input plus output is the live token
+  budget's unit. Cache, reasoning, thoughts and provider totals remain
+  separate. Unreported usage cannot be reconstructed.
+- A response and its usage share one memory commit before notification.
+  Applied in-run compactions include each reported sample, including a
+  provider fallback. A standalone `Session::compact` has no active turn.
+- `tool_charges` counts successful batch reservations before execution,
+  including nested dispatch. A refused call in an accepted batch is charged.
+  A rejected batch or a batch skipped after a terminal tool is not charged.
+  A delegated agent gets a separate tool budget. Its usage contributes to
+  its parent when it runs with `ToolContext::child_run_options()` on the
+  same runtime store. No event relay is required for accounting.
+- Each child commits its own checkpoint. The parent reads linked turns, so
+  keep the contributing agents until the host has recorded its final totals.
+  An unavailable linked checkpoint returns an error. For a settled aggregate,
+  read after children have stopped. Unrelated runtimes and host-managed
+  external work require separate accounting.
+
+SQLite, Hybrid and File keep checkpoints across restarts. Volatile keeps
+them for the life of the shared store. A checkpoint is a report of recorded
+charges. The host owns inbox identity, external receipts, aggregate limits
+across attempts and event delivery.
+
 ## Persistence Extension Points
 
 The public persistence surface is intentionally split into narrower traits:

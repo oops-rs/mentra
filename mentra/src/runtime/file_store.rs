@@ -11,6 +11,8 @@
 //!     state.json        working memory minus entry contents         (atomic replace)
 //!     transcript.jsonl  one transcript entry per line               (append-only)
 //!     leaf              the active entry id                         (atomic replace)
+//!     turns/<entry-id>/accounting.json  previous checkpoint        (atomic replace)
+//!     turns/<entry-id>/children/*.json  delegated turn references   (atomic replace)
 //!   rules.json          durable permission rules                    (atomic replace)
 //!   rules.lock          stable advisory lock for rules mutations
 //!   runs.jsonl          run lifecycle events                        (append-only)
