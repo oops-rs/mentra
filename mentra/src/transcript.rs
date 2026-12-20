@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -202,73 +202,73 @@ impl AgentTranscript {
     /// an undo stack: "try something else" and "actually, go back" are the same
     /// operation in opposite directions.
     pub fn branch_from(&mut self, id: &EntryId) -> Result<usize, BranchError> {
-        if let Some(position) = self.items.iter().position(|item| &item.id == id) {
+        if let Some(position) = self.items.iter().rposition(|item| &item.id == id) {
             let abandoned = self.items.split_off(position + 1);
             let count = abandoned.len();
             self.archive.extend(abandoned);
             return Ok(count);
         }
 
-        if !self.archive.iter().any(|item| &item.id == id) {
+        // Discover and validate the archived suffix before moving any
+        // entries. Removing a visited ID from the index also detects a cycle.
+        let mut archive: HashMap<_, _> = self
+            .archive
+            .iter()
+            .enumerate()
+            .map(|(index, item)| (&item.id, index))
+            .collect();
+        let mut cursor = Some(id);
+        let mut suffix = Vec::new();
+        while let Some(index) = cursor.and_then(|key| archive.remove(key)) {
+            suffix.push(index);
+            cursor = self.archive[index].parent_id.as_ref();
+        }
+        if suffix.is_empty() {
             return Err(BranchError::UnknownEntry(id.clone()));
         }
+        let common = match cursor {
+            Some(parent) => {
+                self.items
+                    .iter()
+                    .rposition(|item| &item.id == parent)
+                    .ok_or_else(|| BranchError::BrokenChain {
+                        entry: id.clone(),
+                        missing: parent.clone(),
+                    })?
+                    + 1
+            }
+            None => 0,
+        };
 
-        // The target is on an abandoned branch. Its path is reconstructible
-        // because every entry names its parent, so walk to the root and make
-        // that chain the active path.
-        let path = self.path_to(id)?;
-        let restored: Vec<TranscriptItem> = path
-            .iter()
-            .map(|id| {
-                self.take_anywhere(id)
-                    .expect("path_to only names entries that exist")
-            })
-            .collect();
-
-        let count = self.items.len();
-        let previous = std::mem::replace(&mut self.items, restored);
-        self.archive.extend(previous);
-
-        Ok(count)
-    }
-
-    /// The ids from the root down to `id`, inclusive.
-    fn path_to(&self, id: &EntryId) -> Result<Vec<EntryId>, BranchError> {
-        let mut path = Vec::new();
-        let mut cursor = Some(id.clone());
-
-        while let Some(current) = cursor {
-            let Some(item) = self.entry(&current) else {
+        // Validate the shared path as well. A stored parent link can point
+        // back into the chosen archive suffix or outside the tree entirely.
+        let mut previous = None;
+        for item in &self.items[..common] {
+            if item.parent_id.as_ref() != previous {
                 return Err(BranchError::BrokenChain {
                     entry: id.clone(),
-                    missing: current,
-                });
-            };
-            cursor = item.parent_id.clone();
-            path.push(current);
-
-            // A parent link that cycles would loop forever. It cannot happen
-            // through `push`, which only ever points at an existing leaf, but
-            // a transcript loaded from disk is data rather than a promise.
-            if path.len() > self.items.len() + self.archive.len() {
-                return Err(BranchError::BrokenChain {
-                    entry: id.clone(),
-                    missing: id.clone(),
+                    missing: item.parent_id.clone().unwrap_or_else(|| item.id.clone()),
                 });
             }
+            previous = Some(&item.id);
         }
 
-        path.reverse();
-        Ok(path)
-    }
-
-    /// Removes an entry from whichever vector holds it.
-    fn take_anywhere(&mut self, id: &EntryId) -> Option<TranscriptItem> {
-        if let Some(index) = self.items.iter().position(|item| &item.id == id) {
-            return Some(self.items.remove(index));
-        }
-        let index = self.archive.iter().position(|item| &item.id == id)?;
-        Some(self.archive.remove(index))
+        // Keep the common prefix in place. Archive order need not be parent
+        // order after several rewinds, so use the validated path for the
+        // selected entries and preserve storage order for all others.
+        let mut slots: Vec<_> = std::mem::take(&mut self.archive)
+            .into_iter()
+            .map(Some)
+            .collect();
+        let abandoned = self.items.split_off(common);
+        let count = abandoned.len();
+        self.items.extend(suffix.into_iter().rev().map(|index| {
+            slots[index]
+                .take()
+                .expect("each archive index was selected once")
+        }));
+        self.archive = slots.into_iter().flatten().chain(abandoned).collect();
+        Ok(count)
     }
 
     pub fn items(&self) -> &[TranscriptItem] {
@@ -929,6 +929,39 @@ mod tests {
             .branch_from(&leaf)
             .expect("a reloaded transcript can still return to its branch");
         assert_eq!(path(&reloaded), vec!["0", "1", "2"]);
+    }
+
+    #[test]
+    fn restore_uses_parent_links_when_nested_rewinds_scramble_archive_order() {
+        let mut tree = numbered(8);
+        let ids: Vec<_> = tree.items().iter().map(|entry| entry.id.clone()).collect();
+        tree.branch_from(&ids[5]).unwrap();
+        tree.branch_from(&ids[2]).unwrap();
+        tree.branch_from(&ids[0]).unwrap();
+        assert_eq!(tree.branch_from(&ids[7]).unwrap(), 0);
+        assert_eq!(path(&tree), ["0", "1", "2", "3", "4", "5", "6", "7"]);
+        assert!(tree.archived().is_empty());
+    }
+
+    #[test]
+    fn an_archived_cycle_or_missing_parent_is_rejected_before_any_move() {
+        for fault in ["cycle", "cross", "missing"] {
+            let mut tree = numbered(5);
+            let root = tree.items[0].id.clone();
+            let leaf = tree.leaf().unwrap().clone();
+            tree.branch_from(&root).unwrap();
+            match fault {
+                "cycle" => tree.archive[0].parent_id = Some(leaf.clone()),
+                "cross" => tree.items[0].parent_id = Some(leaf.clone()),
+                _ => tree.archive[0].parent_id = Some(EntryId::new()),
+            }
+            let original = tree.clone();
+            assert!(matches!(
+                tree.branch_from(&leaf),
+                Err(BranchError::BrokenChain { .. })
+            ));
+            assert_eq!(tree, original);
+        }
     }
 
     #[test]
