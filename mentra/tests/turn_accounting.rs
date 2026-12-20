@@ -167,7 +167,7 @@ async fn failed_response_write_cannot_publish_a_sample_through_rollback() {
     let db = rusqlite::Connection::open(&path).unwrap();
     db.execute_batch(
         "CREATE TRIGGER refuse_assistant BEFORE UPDATE ON agent_memory
-        WHEN json_extract(NEW.state_json,'$.run.assistant_committed')=1
+        WHEN json_extract(NEW.state_json,'$.journal_v2.run.assistant_committed')=1
         BEGIN SELECT RAISE(ABORT,'refuse-commit'); END;",
     )
     .unwrap();

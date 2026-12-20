@@ -19,8 +19,9 @@
 //!   runs.jsonl          run lifecycle events                        (append-only)
 //! ```
 //!
-//! Every file carries a `schema` field (currently 1) so a later reader can
-//! tell what it is looking at; `transcript.jsonl` carries it per line.
+//! JSON files carry a `schema` field. New working snapshots use schema 2.
+//! Existing schema 1 snapshots still load. The transcript log retains its
+//! schema 1 entries, with one version per line.
 //!
 //! ## Durability model
 //!
@@ -98,7 +99,7 @@ use super::store::default_store_dir;
 use super::volatile_store::VolatileRuntimeStore;
 use transcript_log::TranscriptLogIndex;
 
-/// Newest file layout revision this build writes and understands.
+/// Default layout revision for records other than the working snapshot.
 const SCHEMA_VERSION: u32 = 1;
 
 /// A [`RuntimeStore`](super::RuntimeStore) backed by plain files under one
@@ -219,15 +220,23 @@ fn parse_versioned<T: serde::de::DeserializeOwned>(
     contents: &str,
     file: &str,
 ) -> Result<T, RuntimeError> {
+    parse_up_to(contents, file, SCHEMA_VERSION)
+}
+
+fn parse_up_to<T: serde::de::DeserializeOwned>(
+    contents: &str,
+    file: &str,
+    supported: u32,
+) -> Result<T, RuntimeError> {
     #[derive(serde::Deserialize)]
     struct SchemaOnly {
         schema: u32,
     }
     let schema: SchemaOnly = serde_json::from_str(contents)
         .map_err(|error| store_error(&format!("parse {file}"), error))?;
-    if schema.schema > SCHEMA_VERSION {
+    if schema.schema > supported {
         return Err(RuntimeError::Store(format!(
-            "{file} schema {} is newer than this build understands ({SCHEMA_VERSION})",
+            "{file} schema {} is newer than this build understands ({supported})",
             schema.schema
         )));
     }

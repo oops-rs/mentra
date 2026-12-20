@@ -22,12 +22,14 @@ use super::{
         AgentStore, LoadedAgentState, PermissionRuleContext, PermissionRuleStore,
         PersistedAgentRecord, Preview, now_secs,
     },
-    FileRuntimeStore, RuntimeError, SCHEMA_VERSION, fs_util, lock_unpoisoned, parse_versioned,
-    store_error, to_pretty_json, transcript_log,
+    FileRuntimeStore, RuntimeError, SCHEMA_VERSION, fs_util, lock_unpoisoned, parse_up_to,
+    parse_versioned, store_error, to_pretty_json, transcript_log,
 };
 
 const AGENT_FILE: &str = "agent.json";
 const STATE_FILE: &str = "state.json";
+// A v1 writer would discard the views and turn keys on its next save.
+const STATE_SCHEMA: u32 = 2;
 const PENDING_FILE: &str = "pending.json";
 const TRANSCRIPT_FILE: &str = "transcript.jsonl";
 const LEAF_FILE: &str = "leaf";
@@ -226,7 +228,7 @@ impl AgentStore for FileRuntimeStore {
         }
         let data = fs_util::read_optional(&dir.join(STATE_FILE))?
             .ok_or_else(|| RuntimeError::Store(format!("Missing state for '{agent_id}'")))?;
-        Ok(parse_versioned::<Head>(&data, STATE_FILE)?.accounting)
+        Ok(parse_up_to::<Head>(&data, STATE_FILE, STATE_SCHEMA)?.accounting)
     }
 
     fn archive_accounting(&self, checkpoint: &crate::TurnAccounting) -> Result<(), RuntimeError> {
@@ -426,7 +428,7 @@ fn finish_load(
             agent_file.record.id
         )));
     };
-    let state_file: StateFile = parse_versioned(&state_contents, STATE_FILE)?;
+    let state_file: StateFile = parse_up_to(&state_contents, STATE_FILE, STATE_SCHEMA)?;
     let entries = transcript_log::read_log(&dir.join(TRANSCRIPT_FILE))?;
     let mut memory = compose_memory(state_file, &entries)?;
     if memory.run.is_some()
@@ -465,7 +467,7 @@ fn entries_of(memory: &AgentMemoryState) -> impl Iterator<Item = &TranscriptItem
 
 fn decompose_memory(memory: &AgentMemoryState) -> StateFile {
     StateFile {
-        schema: SCHEMA_VERSION,
+        schema: STATE_SCHEMA,
         revision: memory.revision,
         accounting: memory.accounting.clone(),
         pending_turn: memory.pending_turn.clone(),

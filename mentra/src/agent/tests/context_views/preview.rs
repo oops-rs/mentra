@@ -214,3 +214,59 @@ async fn a_failed_leaf_hint_cannot_reject_already_committed_text_and_usage() {
         agent.leaf().unwrap().as_str()
     );
 }
+
+#[tokio::test]
+async fn only_the_working_snapshot_requires_an_upgraded_file_reader() {
+    use crate::runtime::AgentStore;
+    let root = Directory::new();
+    let store = FileRuntimeStore::new(&root.0);
+    let (_runtime, agent) = open(&store);
+    let dir = store.agent_dir(agent.id());
+    let path = dir.join("state.json");
+    let mut data: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(data["schema"], 2);
+    let record: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join("agent.json")).unwrap()).unwrap();
+    assert_eq!(record["schema"], 1);
+    data["schema"] = serde_json::json!(1);
+    data["run"]["baseline"] = serde_json::json!({"items":[]});
+    data.as_object_mut().unwrap().remove("accounting");
+    fs::write(&path, data.to_string()).unwrap();
+    let saved = store.load_agent(agent.id()).unwrap().unwrap();
+    assert_eq!(saved.memory.transcript, *agent.transcript());
+    assert_eq!(store.current_accounting(agent.id()).unwrap(), None);
+    data["schema"] = serde_json::json!(99);
+    fs::write(&path, data.to_string()).unwrap();
+    assert!(store.load_agent(agent.id()).is_err());
+    assert!(store.current_accounting(agent.id()).is_err());
+}
+
+#[cfg(feature = "store-sqlite")]
+#[tokio::test]
+async fn sqlite_loads_legacy_rows_and_guards_new_journals_against_legacy_readers() {
+    use crate::runtime::AgentStore;
+    let dir = Directory::new();
+    let path = dir.0.join("upgrade.sqlite");
+    let store = crate::runtime::SqliteRuntimeStore::new(&path);
+    let (_runtime, mut agent) = open(&store);
+    agent.memory.finish_run().unwrap();
+    let db = rusqlite::Connection::open(&path).unwrap();
+    let row: String = db
+        .query_row("SELECT state_json FROM agent_memory", [], |r| r.get(0))
+        .unwrap();
+    let value: serde_json::Value = serde_json::from_str(&row).unwrap();
+    assert!(
+        value.get("revision").is_none(),
+        "a v1 reader requires this field"
+    );
+    let mut legacy = value["journal_v2"].clone();
+    legacy.as_object_mut().unwrap().remove("accounting");
+    db.execute(
+        "UPDATE agent_memory SET state_json=?1",
+        [legacy.to_string()],
+    )
+    .unwrap();
+    let saved = store.load_agent(agent.id()).unwrap().unwrap();
+    assert_eq!(saved.memory.transcript, *agent.transcript());
+    assert_eq!(store.current_accounting(agent.id()).unwrap(), None);
+}

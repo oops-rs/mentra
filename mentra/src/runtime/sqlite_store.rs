@@ -27,6 +27,14 @@ use super::store::{
     canonicalize_permission_rules, default_store_dir, next_id, now_secs,
 };
 
+/// A legacy reader expects the required revision at the top level. The
+/// envelope makes it refuse an upgraded journal instead of silently dropping
+/// accounting and projecting the entire source tree on its next save.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct MemoryEnvelope<T> {
+    journal_v2: Option<T>,
+}
+
 const DELIVERY_PENDING: i64 = 0;
 const DELIVERY_INFLIGHT: i64 = 1;
 const DELIVERY_ACKED: i64 = 2;
@@ -754,7 +762,9 @@ impl SqliteRuntimeStore {
             params![
                 agent_id,
                 memory.revision as i64,
-                to_json(memory)?,
+                to_json(&MemoryEnvelope {
+                    journal_v2: Some(memory)
+                })?,
                 now_secs()
             ],
         )
@@ -917,7 +927,7 @@ impl AgentStore for SqliteRuntimeStore {
         agent_id: &str,
     ) -> Result<Option<crate::TurnAccounting>, RuntimeError> {
         let json: Option<String> = self.open()?.query_row(
-            "SELECT json_extract(state_json, '$.accounting') FROM agent_memory WHERE agent_id = ?1",
+            "SELECT json_extract(state_json, '$.journal_v2.accounting') FROM agent_memory WHERE agent_id = ?1",
             [agent_id], |row| row.get(0)
         ).optional().map_err(sqlite_error)?.flatten();
         json.as_deref().map(from_json).transpose()
@@ -1005,7 +1015,12 @@ impl AgentStore for SqliteRuntimeStore {
                 params![agent_id],
                 |row| {
                     let state_json: String = row.get(0)?;
-                    let mut state = from_json(&state_json).map_err(to_sql_error)?;
+                    let envelope: MemoryEnvelope<AgentMemoryState> =
+                        from_json(&state_json).map_err(to_sql_error)?;
+                    let mut state = match envelope.journal_v2 {
+                        Some(current) => current,
+                        None => from_json(&state_json).map_err(to_sql_error)?,
+                    };
                     if let Some(json) = row.get::<_, Option<String>>(1)? {
                         let preview: Preview<'_> = from_json(&json).map_err(to_sql_error)?;
                         preview.apply(&mut state);
