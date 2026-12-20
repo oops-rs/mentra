@@ -425,3 +425,94 @@ fn temp_path(label: &str) -> PathBuf {
         .as_nanos();
     std::env::temp_dir().join(format!("mentra-{label}-{timestamp}-{unique}"))
 }
+
+#[tokio::test]
+async fn no_compaction_entry_point_creates_or_prunes_volatile_snapshots() {
+    use super::support::StreamScript;
+    use crate::{ProviderError, agent::AgentEvent};
+
+    for case in ["automatic", "overflow", "intrinsic", "manual", "failed"] {
+        let dir = temp_path(case);
+        let mut config = volatile_config(temp_path("tasks"), temp_path("team"), dir.clone());
+        config.compaction.auto_compact_threshold_tokens =
+            matches!(case, "automatic" | "failed").then_some(100);
+        config.compaction.max_persisted_transcripts = Some(1);
+        config.memory.auto_recall_enabled = false;
+        let mut responses = vec![text_stream(&"x".repeat(640))];
+        match case {
+            "overflow" => responses.push(StreamScript::Failure(
+                ProviderError::ContextLengthExceeded {
+                    status: reqwest::StatusCode::BAD_REQUEST,
+                    body: "too long".to_string(),
+                },
+            )),
+            "intrinsic" => responses.push(task_tool_stream("c", "compact", "{}")),
+            // Even an existing archive in the configured directory is off-limits.
+            "manual" => {
+                fs::create_dir(&dir).unwrap();
+                fs::write(dir.join("123.jsonl"), "old").unwrap();
+            }
+            _ => {}
+        }
+        responses.push(if case == "failed" {
+            StreamScript::Failure(ProviderError::InvalidResponse("no summary".into()))
+        } else {
+            text_stream("summary")
+        });
+        if case != "manual" {
+            responses.push(text_stream("done"));
+        }
+        let model = model_info("model", BuiltinProvider::Anthropic);
+        let provider =
+            ScriptedProvider::new(BuiltinProvider::Anthropic, vec![model.clone()], responses);
+        let runtime = Runtime::builder()
+            .with_provider_instance(provider)
+            .with_store(VolatileRuntimeStore::new())
+            .build()
+            .unwrap();
+        let mut session = runtime
+            .create_session_with_config("agent", model, config)
+            .unwrap();
+        session
+            .append_turn(vec![ContentBlock::text("first")])
+            .await
+            .unwrap();
+        let count = std::sync::Arc::new(AtomicU64::new(0));
+        let seen = count.clone();
+        let _tap = session.register_agent_event_tap(move |e| {
+            if let AgentEvent::ContextCompacted { details } = e {
+                assert!(details.transcript_path.is_none());
+                seen.fetch_add(1, Ordering::Relaxed);
+            }
+        });
+        if case == "manual" {
+            assert!(
+                session
+                    .compact(None)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .transcript_path
+                    .is_none()
+            );
+            assert_eq!(fs::read_to_string(dir.join("123.jsonl")).unwrap(), "old");
+            assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+            fs::remove_dir_all(&dir).unwrap();
+        } else {
+            let answer = session
+                .append_turn(vec![ContentBlock::text("second")])
+                .await
+                .unwrap();
+            assert_eq!(answer.text(), "done", "{case}");
+            if case == "intrinsic" {
+                assert!(session.history().iter().flat_map(|m|&m.content).any(|c|matches!(c,ContentBlock::ToolResult{content,..} if content=="Context compacted.")));
+            }
+            assert!(!dir.exists(), "{case} wrote to disk");
+        }
+        assert_eq!(
+            count.load(Ordering::Relaxed),
+            u64::from(case != "failed"),
+            "{case}"
+        );
+    }
+}

@@ -596,7 +596,13 @@ async fn auto_compaction_persists_transcript_and_rewrites_history() {
     assert_eq!(compaction.preserved_user_turns, 1);
     assert_eq!(compaction.preserved_delegation_results, 0);
     assert_eq!(compaction.resulting_transcript_len, 3);
-    assert!(compaction.transcript_path.starts_with(&transcript_dir));
+    assert!(
+        compaction
+            .transcript_path
+            .as_ref()
+            .unwrap()
+            .starts_with(&transcript_dir)
+    );
     assert_eq!(
         usage_report_fields(&events),
         vec![[40, 9, 7, 3, 2, 1]],

@@ -1,21 +1,18 @@
 #[cfg(test)]
 mod tests;
 
+mod archive;
 mod bounds;
 mod projection;
 
 use projection::summary_input;
 
+pub(crate) use archive::archive_transcript;
+#[cfg(test)]
+pub(crate) use archive::cleanup_old_transcripts;
 pub use bounds::CompactionBounds;
 
-use std::{
-    borrow::Cow,
-    collections::HashSet,
-    path::Path,
-    path::PathBuf,
-    sync::Arc,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::{borrow::Cow, collections::HashSet, path::PathBuf, sync::Arc};
 
 use async_trait::async_trait;
 use regex::Regex;
@@ -182,13 +179,16 @@ pub enum CompactionMode {
 pub struct CompactionRequest {
     pub model: String,
     pub transcript: AgentTranscript,
-    pub transcript_dir: PathBuf,
+    /// Optional destination for standalone compaction. A runtime supplies
+    /// None and handles its own archives under the configured store policy.
+    pub transcript_dir: Option<PathBuf>,
     pub summary_max_input_chars: usize,
     pub summary_max_output_tokens: u32,
     pub preserve_recent_user_tokens: usize,
     pub preserve_recent_delegation_results: usize,
     pub provider_request_options: ProviderRequestOptions,
     pub mode: CompactionMode,
+    /// Zero disables both creation and cleanup. None retains all snapshots.
     pub max_persisted_transcripts: Option<usize>,
     /// What the person asking for this compaction wants kept.
     ///
@@ -226,24 +226,14 @@ pub enum CompactionExecutionMode {
 /// projected [`crate::Message`] (which would drop `details`, a field that
 /// exists only on `TranscriptItem`); it clones the original item.
 ///
-/// This guarantee is scoped to *preserved* items only. An item inside the
-/// summarized prefix that is **not** salvaged is replaced by the
-/// [`CompactionSummary`] along with the rest of its content — its `details`
-/// go with it. That is honest, documented behavior, not a violation: the
-/// contract never promises to resurrect a discarded item's metadata, only to
-/// never silently drop it from one that was kept. The full pre-compaction
-/// transcript — discarded items included — is written to `transcript_path`
-/// before summarization runs, so a host that needs a discarded item's
-/// `details` after the fact can still recover them from that snapshot.
+/// The runtime owns the source transcript and its archive policy. A direct
+/// caller can request an additional snapshot via `transcript_dir`.
 #[derive(Debug, Clone)]
 pub struct CompactionOutcome {
     pub mode: CompactionExecutionMode,
-    /// Path to the `.jsonl` snapshot of the **entire pre-compaction**
-    /// transcript, one [`TranscriptItem`] per line, written before
-    /// summarization runs. Every item's `details` round-trips through this
-    /// file, including items the compacted `transcript` goes on to discard —
-    /// this is the recovery artifact for the summarized prefix.
-    pub transcript_path: PathBuf,
+    /// Standalone snapshot of the input tree, if requested. Runtime callers
+    /// receive the path of the source snapshot in `CompactionDetails`.
+    pub transcript_path: Option<PathBuf>,
     pub transcript: AgentTranscript,
     pub summary: CompactionSummary,
     /// Exact usage samples reported by provider requests that produced this
@@ -283,9 +273,8 @@ pub struct CompactionOutcome {
 /// discarded portion. See [`CompactionOutcome`] for the metadata-preservation
 /// contract every implementation must uphold: `details` on any item that
 /// survives compaction (tail, salvaged user turns, salvaged delegation
-/// results) is preserved bit-for-bit; `details` on a discarded, unsalvaged
-/// item is honestly gone with the rest of that item's content, recoverable
-/// only from the pre-compaction snapshot at [`CompactionOutcome::transcript_path`].
+/// results) is preserved bit-for-bit. Custom engines must honor an absent
+/// archive destination and keep opaque host details out of provider inputs.
 #[async_trait]
 pub trait CompactionEngine: Send + Sync {
     /// Compacts `request.transcript`, or returns `Ok(None)` when there is
@@ -368,16 +357,7 @@ impl CompactionEngine for StandardCompactionEngine {
             return Ok(None);
         }
 
-        // Before the snapshot, not just before the provider call: a run
-        // already past its bounds should leave no artifact of work it will
-        // not do.
         request.bounds.check()?;
-
-        let transcript_path =
-            persist_transcript(request.transcript.items(), &request.transcript_dir).await?;
-        if let Some(max) = request.max_persisted_transcripts {
-            let _ = cleanup_old_transcripts(&request.transcript_dir, max).await;
-        }
         let input = summary_input(compacted_prefix);
         let extracted = extract_summary_context(&input);
         let mut provider_usage = Vec::new();
@@ -465,6 +445,13 @@ impl CompactionEngine for StandardCompactionEngine {
             summary_preview,
         };
 
+        request.bounds.check()?;
+        let transcript_path = archive_transcript(
+            &request.transcript,
+            request.transcript_dir.as_deref(),
+            request.max_persisted_transcripts,
+        )
+        .await?;
         Ok(Some(CompactionOutcome {
             mode,
             transcript_path,
@@ -490,7 +477,9 @@ pub(crate) fn compaction_request_from_agent(
     CompactionRequest {
         model: model.to_string(),
         transcript,
-        transcript_dir: config.transcript_dir.clone(),
+        // This request will carry only the effective context. Snapshot the
+        // full tree at the journal boundary, once the proposal succeeds.
+        transcript_dir: None,
         summary_max_input_chars: config.summary_max_input_chars,
         summary_max_output_tokens: config.summary_max_output_tokens,
         preserve_recent_user_tokens: config.preserve_recent_user_tokens,
@@ -759,67 +748,6 @@ fn approx_token_count_items(items: &[TranscriptItem]) -> usize {
         .iter()
         .map(|item| approx_token_count(&item.text()))
         .sum()
-}
-
-async fn persist_transcript(
-    transcript: &[TranscriptItem],
-    transcript_dir: &Path,
-) -> Result<PathBuf, RuntimeError> {
-    tokio::fs::create_dir_all(transcript_dir)
-        .await
-        .map_err(RuntimeError::FailedToPersistTranscript)?;
-
-    let timestamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system time should be after unix epoch")
-        .as_nanos();
-    let transcript_path = transcript_dir.join(format!("{timestamp}.jsonl"));
-    let mut serialized = String::new();
-    for item in transcript {
-        let line =
-            serde_json::to_string(item).map_err(RuntimeError::FailedToSerializeTranscript)?;
-        serialized.push_str(&line);
-        serialized.push('\n');
-    }
-    tokio::fs::write(&transcript_path, serialized)
-        .await
-        .map_err(RuntimeError::FailedToPersistTranscript)?;
-    Ok(transcript_path)
-}
-
-/// Removes the oldest transcript files in `dir` when count exceeds `keep`.
-/// Files are sorted by filename (nanosecond timestamps → oldest first).
-/// Delete errors are ignored — this is best-effort cleanup.
-pub(crate) async fn cleanup_old_transcripts(dir: &Path, keep: usize) -> Result<(), RuntimeError> {
-    let mut read_dir = tokio::fs::read_dir(dir)
-        .await
-        .map_err(RuntimeError::FailedToPersistTranscript)?;
-
-    let mut files: Vec<std::path::PathBuf> = Vec::new();
-    while let Some(entry) = read_dir
-        .next_entry()
-        .await
-        .map_err(RuntimeError::FailedToPersistTranscript)?
-    {
-        let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) == Some("jsonl") {
-            files.push(path);
-        }
-    }
-
-    if files.len() <= keep {
-        return Ok(());
-    }
-
-    // Sort ascending by filename — nanosecond timestamps put oldest first.
-    files.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
-
-    let to_delete = files.len() - keep;
-    for path in files.iter().take(to_delete) {
-        let _ = tokio::fs::remove_file(path).await;
-    }
-
-    Ok(())
 }
 
 /// Truncate to at most `max_chars` characters without splitting one.

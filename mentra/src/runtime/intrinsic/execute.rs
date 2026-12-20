@@ -203,10 +203,10 @@ async fn execute_compact(mut ctx: ToolContext<'_>, call: ToolCall) -> ContentBlo
     match ctx.compact_history().await {
         Ok(Some(details)) => ContentBlock::ToolResult {
             tool_use_id: call.id,
-            content: format!(
-                "Context compacted. Transcript saved to {}",
-                details.transcript_path.display()
-            )
+            content: match details.transcript_path {
+                Some(path) => format!("Context compacted. Transcript saved to {}", path.display()),
+                None => "Context compacted.".to_string(),
+            }
             .into(),
             is_error: false,
         },

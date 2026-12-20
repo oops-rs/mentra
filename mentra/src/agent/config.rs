@@ -197,6 +197,9 @@ pub struct CompactionConfig {
     pub mode: CompactionMode,
     pub preserve_recent_user_tokens: usize,
     pub preserve_recent_delegation_results: usize,
+    /// Maximum source snapshots kept in the configured directory. None
+    /// keeps all. Some(0) and stores forbidding disk artifacts skip both
+    /// snapshot creation and cleanup.
     pub max_persisted_transcripts: Option<usize>,
 }
 

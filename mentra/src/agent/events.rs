@@ -56,7 +56,9 @@ pub struct CompactionDetails {
     pub trigger: CompactionTrigger,
     pub mode: CompactionExecutionMode,
     pub agent_id: String,
-    pub transcript_path: PathBuf,
+    /// Present only when a pre-compaction snapshot was written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transcript_path: Option<PathBuf>,
     pub replaced_items: usize,
     pub preserved_items: usize,
     pub preserved_user_turns: usize,

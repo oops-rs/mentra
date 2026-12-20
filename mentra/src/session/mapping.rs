@@ -532,7 +532,7 @@ mod tests {
                 trigger: crate::agent::CompactionTrigger::Auto,
                 mode: crate::compaction::CompactionExecutionMode::Local,
                 agent_id: "a1".to_string(),
-                transcript_path: std::path::PathBuf::from("/tmp"),
+                transcript_path: Some(std::path::PathBuf::from("/tmp")),
                 replaced_items: 10,
                 preserved_items: 5,
                 preserved_user_turns: 2,

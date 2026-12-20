@@ -3,6 +3,7 @@ mod projection;
 use std::{
     collections::BTreeMap,
     sync::atomic::{AtomicU64, Ordering},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use serde_json::{Value, json};
@@ -292,9 +293,11 @@ async fn persist_transcript_snapshot_carries_every_items_details_bit_for_bit() {
     ];
     let dir = temp_dir("persist-transcript-details");
 
-    let path = persist_transcript(&items, &dir)
+    let tree = AgentTranscript::new(items);
+    let path = archive_transcript(&tree, Some(&dir), None)
         .await
-        .expect("persist snapshot");
+        .expect("persist snapshot")
+        .expect("path");
 
     let content = tokio::fs::read_to_string(&path)
         .await
@@ -304,7 +307,8 @@ async fn persist_transcript_snapshot_carries_every_items_details_bit_for_bit() {
         .map(|line| serde_json::from_str(line).expect("valid TranscriptItem json"))
         .collect();
     assert_eq!(
-        reloaded, items,
+        reloaded,
+        tree.items(),
         "the pre-compaction snapshot must carry every item's details bit-for-bit, \
          including items about to be discarded by summarization"
     );
@@ -423,7 +427,7 @@ async fn compact_preserves_salvaged_details_and_lets_discarded_details_go_with_t
     let request = CompactionRequest {
         model: model.id.clone(),
         transcript,
-        transcript_dir,
+        transcript_dir: Some(transcript_dir),
         summary_max_input_chars: 100_000,
         summary_max_output_tokens: 512,
         preserve_recent_user_tokens: 20_000,
@@ -498,7 +502,7 @@ async fn compact_preserves_salvaged_details_and_lets_discarded_details_go_with_t
     // But the pre-compaction snapshot on disk still has everything,
     // including the discarded item's details — the recovery artifact
     // for the summarized prefix.
-    let snapshot = tokio::fs::read_to_string(&outcome.transcript_path)
+    let snapshot = tokio::fs::read_to_string(outcome.transcript_path.as_ref().unwrap())
         .await
         .expect("read pre-compaction snapshot");
     let snapshot_items: Vec<TranscriptItem> = snapshot
@@ -535,7 +539,7 @@ fn request_for(items: Vec<TranscriptItem>, label: &str, model: &ModelInfo) -> Co
     CompactionRequest {
         model: model.id.clone(),
         transcript: AgentTranscript::new(items),
-        transcript_dir: temp_dir(label),
+        transcript_dir: Some(temp_dir(label)),
         summary_max_input_chars: 100_000,
         summary_max_output_tokens: 512,
         preserve_recent_user_tokens: 20_000,
@@ -944,7 +948,7 @@ async fn an_expired_deadline_stops_a_compaction_before_it_reaches_the_provider()
     });
 
     let mut request = request_for(compactable_items(), "bounds-deadline", &model);
-    let transcript_dir = request.transcript_dir.clone();
+    let transcript_dir = request.transcript_dir.clone().unwrap();
     request.bounds = CompactionBounds {
         cancellation: None,
         deadline: Some(SystemTime::now() - std::time::Duration::from_secs(1)),
@@ -988,4 +992,46 @@ async fn unbounded_compaction_is_unchanged() {
         outcome.provider_usage.is_empty(),
         "a provider that reports no usage must not synthesize a sample"
     );
+}
+
+#[tokio::test]
+async fn snapshots_preserve_both_branches_and_only_prune_other_snapshots() {
+    let mut tree = AgentTranscript::new(vec![user_turn_item("root"), user_turn_item("old")]);
+    let root = tree.items()[0].id.clone();
+    tree.branch_from(&root).unwrap();
+    tree.push(user_turn_item("new"));
+    let dir = temp_dir("branched");
+    assert!(
+        archive_transcript(&tree, Some(&dir), Some(0))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(!dir.exists());
+    tokio::fs::create_dir_all(&dir).await.unwrap();
+    let unrelated = dir.join("transcript.jsonl");
+    tokio::fs::write(&unrelated, "other").await.unwrap();
+    let first = archive_transcript(&tree, Some(&dir), Some(1))
+        .await
+        .unwrap()
+        .unwrap();
+    let second = archive_transcript(&tree, Some(&dir), Some(1))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!first.exists());
+    assert_eq!(tokio::fs::read_to_string(unrelated).await.unwrap(), "other");
+    let lines = tokio::fs::read_to_string(second).await.unwrap();
+    let saved: Vec<TranscriptItem> = lines
+        .lines()
+        .map(|v| serde_json::from_str(v).unwrap())
+        .collect();
+    assert_eq!(
+        saved.iter().collect::<Vec<_>>(),
+        tree.items()
+            .iter()
+            .chain(tree.archived())
+            .collect::<Vec<_>>()
+    );
+    tokio::fs::remove_dir_all(dir).await.unwrap();
 }

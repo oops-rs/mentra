@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use crate::{
     ContentBlock, Message,
     agent::AgentEvent,
-    compaction::{CompactionBounds, compaction_request_from_agent},
+    compaction::{CompactionBounds, archive_transcript, compaction_request_from_agent},
     error::{ErrorCategory, RuntimeError},
     memory::{
         ProjectedToolResultHistory, estimated_request_tokens, project_tool_result_history,
@@ -205,7 +205,20 @@ impl Agent {
         else {
             return Ok(None);
         };
-        let transcript_path = proposal.transcript_path;
+        bounds.check()?;
+        let config = &self.config.compaction;
+        let destination = self
+            .runtime
+            .store()
+            .allows_disk_artifacts()
+            .then_some(config.transcript_dir.as_path());
+        let transcript_path = archive_transcript(
+            self.transcript(),
+            destination,
+            config.max_persisted_transcripts,
+        )
+        .await?;
+        bounds.check()?;
         let replaced_items = proposal.replaced_items;
         let preserved_items = proposal.preserved_items;
         let summary = proposal.summary.clone();

@@ -462,7 +462,9 @@ fn subscribe_events(agent: &mentra::Agent) -> tokio::task::JoinHandle<()> {
                         println!(
                             "\x1b[36mcontext compacted\x1b[0m {:?} -> {}",
                             details.trigger,
-                            details.transcript_path.display()
+                            details.transcript_path.as_deref().map_or_else(
+                                || "no snapshot".to_owned(), |path|path.display().to_string()
+                            )
                         );
                     }
                     Ok(AgentEvent::TeamProtocolRequested { request }) => {

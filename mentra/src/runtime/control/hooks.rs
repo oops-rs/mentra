@@ -136,7 +136,8 @@ pub enum RuntimeHookEvent {
     MemoryCompactionProposed {
         agent_id: String,
         base_revision: u64,
-        transcript_path: PathBuf,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        transcript_path: Option<PathBuf>,
     },
     MemoryCompactionApplied {
         agent_id: String,
