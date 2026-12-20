@@ -1,3 +1,5 @@
+mod projection;
+
 use std::{
     collections::BTreeMap,
     sync::atomic::{AtomicU64, Ordering},
@@ -40,7 +42,7 @@ fn user_turn_item(text: &str) -> TranscriptItem {
 }
 
 #[test]
-fn local_summary_projection_excludes_thinking_from_full_transcript_json() {
+fn summary_projection_excludes_thinking_from_both_provider_paths() {
     let items = vec![TranscriptItem::assistant_turn(Message {
         role: Role::Assistant,
         content: vec![
@@ -60,7 +62,7 @@ fn local_summary_projection_excludes_thinking_from_full_transcript_json() {
         ],
     })];
 
-    let serialized = serde_json::to_string(&items_without_thinking(&items)).unwrap();
+    let serialized = serde_json::to_string(&summary_input(&items)).unwrap();
 
     assert!(serialized.contains("visible answer"));
     assert!(!serialized.contains("private chain"));

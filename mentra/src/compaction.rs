@@ -2,6 +2,9 @@
 mod tests;
 
 mod bounds;
+mod projection;
+
+use projection::summary_input;
 
 pub use bounds::CompactionBounds;
 
@@ -38,6 +41,10 @@ pub struct ExtractedContext {
 
 /// Scan transcript items to extract file paths, verification outcomes, and permission decisions.
 pub fn extract_context(items: &[TranscriptItem]) -> ExtractedContext {
+    extract_summary_context(&summary_input(items))
+}
+
+fn extract_summary_context(items: &[CompactionInputItem]) -> ExtractedContext {
     use std::sync::LazyLock;
 
     static FILE_RE: LazyLock<Regex> = LazyLock::new(|| {
@@ -64,11 +71,22 @@ pub fn extract_context(items: &[TranscriptItem]) -> ExtractedContext {
     let mut permissions = Vec::new();
 
     for item in items {
-        let text = item.text();
-        let is_tool_exchange = matches!(item.kind, TranscriptKind::ToolExchange { .. });
+        let text = match item {
+            CompactionInputItem::ToolExchange { result, .. } => result,
+            CompactionInputItem::AssistantTurn { content }
+            | CompactionInputItem::UserTurn { content }
+            | CompactionInputItem::CanonicalContext { content }
+            | CompactionInputItem::MemoryRecall { content }
+            | CompactionInputItem::DelegationResult { content, .. }
+            | CompactionInputItem::CompactionSummary { content } => content,
+        };
 
-        if is_tool_exchange {
-            for cap in file_re.captures_iter(&text) {
+        if let CompactionInputItem::ToolExchange { request, .. } = item {
+            for cap in request
+                .iter()
+                .chain([text])
+                .flat_map(|s| file_re.captures_iter(s))
+            {
                 if let Some(m) = cap.get(1) {
                     let path = m.as_str().to_string();
                     if files_seen.insert(path.clone()) {
@@ -360,61 +378,39 @@ impl CompactionEngine for StandardCompactionEngine {
         if let Some(max) = request.max_persisted_transcripts {
             let _ = cleanup_old_transcripts(&request.transcript_dir, max).await;
         }
-        let supports_remote = provider.capabilities().supports_history_compaction;
+        let input = summary_input(compacted_prefix);
+        let extracted = extract_summary_context(&input);
         let mut provider_usage = Vec::new();
-        let (mode, mut summary) = match request.mode {
-            CompactionMode::LocalOnly => {
-                let summary = summarize_locally(provider, &request, compacted_prefix)
+        let native = match request.mode {
+            CompactionMode::LocalOnly => false,
+            CompactionMode::PreferRemote => provider.capabilities().supports_history_compaction,
+            CompactionMode::RemoteOnly if !provider.capabilities().supports_history_compaction => {
+                return Err(unsupported_compaction());
+            }
+            CompactionMode::RemoteOnly => true,
+        };
+        let remote = if native {
+            match compact_remotely(provider.as_ref(), &request, &input).await {
+                Ok(pass) => pass.into_output(&mut provider_usage),
+                Err(RuntimeError::FailedToCompactHistory(
+                    ProviderError::UnsupportedCapability(_),
+                )) if request.mode == CompactionMode::PreferRemote => None,
+                Err(error) => return Err(error),
+            }
+        } else {
+            None
+        };
+        let (mode, mut summary) = match remote {
+            Some(summary) => (CompactionExecutionMode::Remote, summary),
+            None if request.mode == CompactionMode::RemoteOnly => {
+                return Err(unsupported_compaction());
+            }
+            None => (
+                CompactionExecutionMode::Local,
+                summarize_locally(provider, &request, &input, &extracted)
                     .await?
-                    .into_output(&mut provider_usage);
-                (CompactionExecutionMode::Local, summary)
-            }
-            CompactionMode::PreferRemote => {
-                if supports_remote {
-                    match compact_remotely(provider.clone(), &request, compacted_prefix).await {
-                        Ok(remote) => match remote.into_output(&mut provider_usage) {
-                            Some(summary) => (CompactionExecutionMode::Remote, summary),
-                            None => {
-                                let summary =
-                                    summarize_locally(provider, &request, compacted_prefix)
-                                        .await?
-                                        .into_output(&mut provider_usage);
-                                (CompactionExecutionMode::Local, summary)
-                            }
-                        },
-                        Err(RuntimeError::FailedToCompactHistory(
-                            ProviderError::UnsupportedCapability(_),
-                        )) => {
-                            let summary = summarize_locally(provider, &request, compacted_prefix)
-                                .await?
-                                .into_output(&mut provider_usage);
-                            (CompactionExecutionMode::Local, summary)
-                        }
-                        Err(error) => return Err(error),
-                    }
-                } else {
-                    let summary = summarize_locally(provider, &request, compacted_prefix)
-                        .await?
-                        .into_output(&mut provider_usage);
-                    (CompactionExecutionMode::Local, summary)
-                }
-            }
-            CompactionMode::RemoteOnly => {
-                if !supports_remote {
-                    return Err(RuntimeError::FailedToCompactHistory(
-                        ProviderError::UnsupportedCapability("history_compaction".to_string()),
-                    ));
-                }
-                let summary = compact_remotely(provider, &request, compacted_prefix)
-                    .await?
-                    .into_output(&mut provider_usage)
-                    .ok_or_else(|| {
-                        RuntimeError::FailedToCompactHistory(ProviderError::UnsupportedCapability(
-                            "history_compaction".to_string(),
-                        ))
-                    })?;
-                (CompactionExecutionMode::Remote, summary)
-            }
+                    .into_output(&mut provider_usage),
+            ),
         };
 
         let items_before = request.transcript.len();
@@ -427,7 +423,6 @@ impl CompactionEngine for StandardCompactionEngine {
             request.preserve_recent_delegation_results,
         );
 
-        let extracted = extract_context(compacted_prefix);
         let extracted_facts_count = extracted.files_touched.len()
             + extracted.verification_outcomes.len()
             + extracted.permission_decisions.len();
@@ -514,15 +509,13 @@ const REMOTE_COMPACTION_INSTRUCTIONS: &str =
 async fn summarize_locally(
     provider: Arc<dyn Provider>,
     request: &CompactionRequest,
-    items: &[TranscriptItem],
+    input: &[CompactionInputItem],
+    extracted: &ExtractedContext,
 ) -> Result<CompactionPass<CompactionSummary>, RuntimeError> {
-    let summary_items = items_without_thinking(items);
     let serialized =
-        serde_json::to_string(&summary_items).map_err(RuntimeError::FailedToSerializeTranscript)?;
+        serde_json::to_string(input).map_err(RuntimeError::FailedToSerializeTranscript)?;
     let transcript = truncate_to_char_boundary(&serialized, request.summary_max_input_chars);
-
-    let extracted = extract_context(items);
-    let context_preamble = format_extracted_context(&extracted);
+    let context_preamble = format_extracted_context(extracted);
 
     let system = "\
 You are a coding-session compaction engine. Your job is to compress an agent transcript \
@@ -595,30 +588,17 @@ File paths, command outputs, and error messages should be quoted verbatim.";
     Ok(CompactionPass { output, usage })
 }
 
-fn items_without_thinking(items: &[TranscriptItem]) -> Vec<TranscriptItem> {
-    items
-        .iter()
-        .cloned()
-        .map(|mut item| {
-            if let Some(message) = item.message.as_mut() {
-                message
-                    .content
-                    .retain(|block| !matches!(block, ContentBlock::Thinking { .. }));
-            }
-            item
-        })
-        .collect()
+fn unsupported_compaction() -> RuntimeError {
+    RuntimeError::FailedToCompactHistory(ProviderError::UnsupportedCapability(
+        "history_compaction".to_string(),
+    ))
 }
 
 async fn compact_remotely(
-    provider: Arc<dyn Provider>,
+    provider: &dyn Provider,
     request: &CompactionRequest,
-    items: &[TranscriptItem],
+    input: &[CompactionInputItem],
 ) -> Result<CompactionPass<Option<CompactionSummary>>, RuntimeError> {
-    let input = items
-        .iter()
-        .map(project_compaction_item)
-        .collect::<Vec<_>>();
     let response = request
         .bounds
         .guard(provider.compact(ProviderCompactionRequest {
@@ -629,7 +609,7 @@ async fn compact_remotely(
                 )),
                 None => Cow::Borrowed(REMOTE_COMPACTION_INSTRUCTIONS),
             },
-            input: Cow::Owned(input),
+            input: Cow::Borrowed(input),
             metadata: Cow::Owned(Default::default()),
             provider_request_options: request.provider_request_options.clone(),
         }))
@@ -649,41 +629,6 @@ fn parse_remote_summary(output: Vec<CompactionInputItem>) -> Option<CompactionSu
             .or_else(|| Some(CompactionSummary::from_fallback_text(content))),
         _ => None,
     })
-}
-
-fn project_compaction_item(item: &TranscriptItem) -> CompactionInputItem {
-    match &item.kind {
-        TranscriptKind::UserTurn => CompactionInputItem::UserTurn {
-            content: item.text(),
-        },
-        TranscriptKind::AssistantTurn => CompactionInputItem::AssistantTurn {
-            content: item.text(),
-        },
-        TranscriptKind::ToolExchange { is_error, .. } => CompactionInputItem::ToolExchange {
-            request: None,
-            result: item.text(),
-            is_error: *is_error,
-        },
-        TranscriptKind::CanonicalContext => CompactionInputItem::CanonicalContext {
-            content: item.text(),
-        },
-        TranscriptKind::MemoryRecall => CompactionInputItem::MemoryRecall {
-            content: item.text(),
-        },
-        TranscriptKind::DelegationRequest { delegation, .. }
-        | TranscriptKind::DelegationResult { delegation, .. } => {
-            CompactionInputItem::DelegationResult {
-                agent_id: delegation.agent_id.clone(),
-                agent_name: delegation.agent_name.clone(),
-                role: delegation.role.clone(),
-                status: format!("{:?}", delegation.status).to_lowercase(),
-                content: item.text(),
-            }
-        }
-        TranscriptKind::CompactionSummary { summary } => CompactionInputItem::CompactionSummary {
-            content: summary.render_for_handoff(),
-        },
-    }
 }
 
 /// Whether the provider-visible transcript ends with a tool exchange.
