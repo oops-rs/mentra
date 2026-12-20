@@ -8,4 +8,6 @@ mod tests;
 
 pub(crate) use context::ContextViews;
 pub(crate) use ops::AgentMemory;
-pub(crate) use state::{AgentMemoryState, PendingTurnState, RunBaseline, RunMemoryState};
+pub(crate) use state::{
+    AgentMemoryState, PendingTurnState, RecoveryTargets, RunBaseline, RunMemoryState,
+};

@@ -480,21 +480,19 @@ fn memory_state_without_the_interrupted_marker_still_loads() {
         }
     });
     let state: AgentMemoryState = serde_json::from_value(legacy).expect("legacy state loads");
-    assert!(!state.interrupted_turn);
+    assert!(!state.recovery.interrupted_turn);
 
     let written = serde_json::to_value(AgentMemoryState::default()).expect("serialize");
     assert!(
         written.get("interrupted_turn").is_none(),
         "the marker is written only when set, so older readers see what they always did"
     );
-    let marked = AgentMemoryState {
-        interrupted_turn: true,
-        ..AgentMemoryState::default()
-    };
+    let mut marked = AgentMemoryState::default();
+    marked.recovery.interrupted_turn = true;
     let round_trip: AgentMemoryState =
         serde_json::from_value(serde_json::to_value(&marked).expect("serialize"))
             .expect("deserialize");
-    assert!(round_trip.interrupted_turn);
+    assert!(round_trip.recovery.interrupted_turn);
 }
 
 #[test]

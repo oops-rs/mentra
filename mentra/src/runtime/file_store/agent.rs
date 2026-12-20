@@ -8,9 +8,9 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Message,
     memory::journal::{
-        AgentMemoryState, ContextViews, PendingTurnState, RunBaseline, RunMemoryState,
+        AgentMemoryState, ContextViews, PendingTurnState, RecoveryTargets, RunBaseline,
+        RunMemoryState,
     },
     session::PermissionRuleScope,
     transcript::{AgentTranscript, EntryId, TranscriptItem},
@@ -49,8 +49,8 @@ struct StateFile {
     revision: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pending_turn: Option<PendingTurnState>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    resumable_user_message: Option<Message>,
+    #[serde(flatten)]
+    recovery: RecoveryTargets,
     transcript: TranscriptShape,
     #[serde(default, skip_serializing_if = "ContextViews::is_empty")]
     context_views: ContextViews,
@@ -58,10 +58,6 @@ struct StateFile {
     run: Option<RunFile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     accounting: Option<crate::TurnAccounting>,
-    /// See [`AgentMemoryState::interrupted_turn`]. Absent in files older
-    /// versions wrote, and written only when set.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    interrupted_turn: bool,
 }
 
 /// A transcript by reference: the active path root to leaf, then the
@@ -447,7 +443,7 @@ fn decompose_memory(memory: &AgentMemoryState) -> StateFile {
         revision: memory.revision,
         accounting: memory.accounting.clone(),
         pending_turn: memory.pending_turn.clone(),
-        resumable_user_message: memory.resumable_user_message.clone(),
+        recovery: memory.recovery.clone(),
         transcript: shape_of(&memory.transcript),
         context_views: memory.context_views.clone(),
         run: memory.run.as_ref().map(|run| RunFile {
@@ -460,7 +456,6 @@ fn decompose_memory(memory: &AgentMemoryState) -> StateFile {
             },
             staged_views: run.staged_views.clone(),
         }),
-        interrupted_turn: memory.interrupted_turn,
     }
 }
 
@@ -472,7 +467,7 @@ fn compose_memory(
         transcript: transcript_from(&state.transcript, entries)?,
         context_views: state.context_views,
         pending_turn: state.pending_turn,
-        resumable_user_message: state.resumable_user_message,
+        recovery: state.recovery,
         revision: state.revision,
         accounting: state.accounting,
         run: state
@@ -492,7 +487,6 @@ fn compose_memory(
                 })
             })
             .transpose()?,
-        interrupted_turn: state.interrupted_turn,
     })
 }
 

@@ -222,8 +222,48 @@ async fn recover_at_commit_boundaries() {
             if case == "assistant" {
                 assert!(!session.has_interrupted_turn());
                 assert_eq!(session.history().last().unwrap().text(), "done");
-            } else if case != "compact" {
+            } else if case == "compact" {
                 assert!(session.has_interrupted_turn());
+                assert!(session.history().iter().any(|m| m.text().contains("reply")));
+                assert_eq!(session.replay().items()[0].id, saved.turn_id.entry_id);
+                assert!(session.replay().items().iter().all(|item| !matches!(
+                    item.kind,
+                    mentra::TranscriptKind::CompactionSummary { .. }
+                )));
+            } else {
+                assert!(session.has_interrupted_turn());
+                // An identical later prompt may fail while the earlier tool
+                // round is still continuable. Reopen once more with *both*
+                // recovery targets, and make sure only the chosen one moves.
+                let other = if case == "parallel" {
+                    let error = session
+                        .append_turn_with_options(
+                            input(),
+                            RunOptions {
+                                model_budget: Some(0),
+                                ..Default::default()
+                            },
+                        )
+                        .await
+                        .unwrap_err();
+                    assert!(matches!(
+                        error,
+                        mentra::runtime::RuntimeError::ModelBudgetExceeded(0)
+                    ));
+                    let other = session.turn_accounting().unwrap().unwrap();
+                    assert_ne!(other.turn_id, saved.turn_id);
+                    assert_eq!(other.usage, None);
+                    Some(other)
+                } else {
+                    None
+                };
+                drop(session);
+                drop(rt);
+                let rt = setup(
+                    &dir.0,
+                    vec![response(ContentBlock::text("continued"), Some(usage(100)))],
+                );
+                let mut session = rt.resume_session(&id).unwrap();
                 session
                     .continue_interrupted(RunOptions::default())
                     .await
@@ -233,6 +273,12 @@ async fn recover_at_commit_boundaries() {
                 assert_eq!(next.usage_samples, samples + 1);
                 assert_eq!(next.usage, Some(usage(tokens + 100)));
                 assert_eq!(next.tool_charges, charged);
+                if let Some(other) = other {
+                    assert_eq!(
+                        rt.turn_accounting(&other.turn_id).unwrap().as_ref(),
+                        Some(&other)
+                    );
+                }
             }
         }
     }

@@ -121,3 +121,71 @@ fn an_unknown_baseline_neither_erases_the_source_nor_indexes_the_entire_path() {
     ));
     assert_eq!(serde_json::to_value(broken.state()).unwrap(), wire);
 }
+
+#[test]
+fn retry_and_continuation_have_independent_charges_even_when_both_are_available() {
+    let store = Arc::new(VolatileRuntimeStore::new());
+    let mut journal = AgentMemory::new("journal", store.clone(), AgentMemoryState::default());
+    let input = Message::user(ContentBlock::text("identical"));
+    let sample = |count| crate::TokenUsage {
+        input_tokens: Some(count),
+        ..Default::default()
+    };
+    journal.begin_run("older".into(), input.clone()).unwrap();
+    journal
+        .commit_assistant_message(Message::assistant(tool_use("a")), Some(&sample(1)))
+        .unwrap();
+    journal.reserve_tools(1).unwrap();
+    journal.recover().unwrap();
+    let older = journal.state().accounting.as_ref().unwrap().turn_id.clone();
+    journal.begin_run("newer".into(), input.clone()).unwrap();
+    journal
+        .commit_assistant_message(Message::assistant(tool_use("b")), Some(&sample(10)))
+        .unwrap();
+    journal.reserve_tools(2).unwrap();
+    journal.rollback_failed_run().unwrap();
+    let newer = journal.state().accounting.as_ref().unwrap().turn_id.clone();
+    assert_ne!(older, newer);
+
+    let reopen = |journal: &AgentMemory| {
+        AgentMemory::new(
+            "journal",
+            store.clone(),
+            serde_json::from_slice(&serde_json::to_vec(journal.state()).unwrap()).unwrap(),
+        )
+    };
+    let mut journal = reopen(&journal);
+    journal.begin_continuation("older again".into()).unwrap();
+    assert_eq!(journal.state().accounting.as_ref().unwrap().turn_id, older);
+    journal
+        .commit_assistant_message(Message::assistant(tool_use("c")), Some(&sample(2)))
+        .unwrap();
+    journal.reserve_tools(3).unwrap();
+    journal.rollback_failed_run().unwrap();
+    let mut journal = reopen(&journal);
+    journal.replay_run("newer again".into(), input).unwrap();
+    assert_eq!(journal.transcript().leaf(), Some(&newer.entry_id));
+    journal
+        .commit_assistant_message(Message::assistant(tool_use("d")), Some(&sample(20)))
+        .unwrap();
+    journal.reserve_tools(4).unwrap();
+    journal.rollback_failed_run().unwrap();
+
+    let mut journal = reopen(&journal);
+    journal.begin_continuation("older finish".into()).unwrap();
+    journal
+        .commit_assistant_message(
+            Message::assistant(ContentBlock::text("done")),
+            Some(&sample(4)),
+        )
+        .unwrap();
+    journal.finish_run().unwrap();
+    let head = journal.state().accounting.as_ref().unwrap();
+    assert_eq!(head.turn_id, older);
+    assert_eq!(head.usage, Some(sample(7)));
+    assert_eq!(head.tool_charges, 4);
+    use crate::runtime::AgentStore;
+    let prior = store.archived_accounting(&newer).unwrap().unwrap();
+    assert_eq!(prior.usage, Some(sample(30)));
+    assert_eq!(prior.tool_charges, 6);
+}

@@ -48,12 +48,12 @@ impl RuntimeHandle {
         id: Option<&TurnId>,
     ) -> Result<Option<TurnAccounting>, RuntimeError> {
         let store = &self.persistence.store;
-        let Some(head) = store.current_accounting(agent_id)? else {
-            return Ok(None);
-        };
+        let head = store.current_accounting(agent_id)?;
         match id {
-            Some(turn) if head.turn_id != *turn => store.archived_accounting(turn),
-            _ => Ok(Some(head)),
+            Some(turn) if head.as_ref().map(|record| &record.turn_id) != Some(turn) => {
+                store.archived_accounting(turn)
+            }
+            _ => Ok(head),
         }
     }
 

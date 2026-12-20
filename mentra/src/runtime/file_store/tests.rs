@@ -10,7 +10,7 @@ use crate::{
     ContentBlock, Message,
     agent::{AgentConfig, AgentStatus},
     memory::MemoryStore,
-    memory::journal::{AgentMemoryState, RunBaseline, RunMemoryState},
+    memory::journal::{AgentMemoryState, RecoveryTargets, RunBaseline, RunMemoryState},
     provider::ProviderId,
     runtime::{
         AgentStore, LeaseStore, PermissionRuleContext, PermissionRuleStore, RunStore, RuntimeError,
@@ -66,7 +66,10 @@ fn memory_with(transcript: AgentTranscript) -> AgentMemoryState {
     AgentMemoryState {
         transcript,
         revision: 3,
-        resumable_user_message: Some(Message::user(ContentBlock::text("resume me"))),
+        recovery: RecoveryTargets {
+            resumable_user_message: Some(Message::user(ContentBlock::text("resume me"))),
+            ..Default::default()
+        },
         ..AgentMemoryState::default()
     }
 }
@@ -195,10 +198,10 @@ fn a_legacy_run_baseline_round_trips_and_rolls_back_identically() {
 fn an_interrupted_turn_marker_round_trips() {
     let store = FileRuntimeStore::new(temp_root("interrupted"));
     let record = agent_record("agent-1");
-    let memory = AgentMemoryState {
-        interrupted_turn: true,
-        ..memory_with(transcript_of(&["go"]))
-    };
+    let mut memory = memory_with(transcript_of(&["go"]));
+    memory.recovery.interrupted_turn = true;
+    memory.recovery.interrupted_entry = memory.transcript.leaf().cloned();
+    memory.recovery.replay_entry = Some(crate::EntryId::new());
 
     store.create_agent(&record, &memory).expect("create agent");
     let loaded = store
@@ -206,7 +209,7 @@ fn an_interrupted_turn_marker_round_trips() {
         .expect("load agent")
         .expect("agent present");
 
-    assert!(loaded.memory.interrupted_turn);
+    assert!(loaded.memory.recovery.interrupted_turn);
     assert_eq!(state_value(&loaded.memory), state_value(&memory));
 }
 

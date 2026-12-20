@@ -285,7 +285,7 @@ async fn resume_agent_keeps_committed_transcript_when_tool_execution_was_interru
         .expect("load recovered state")
         .expect("agent state");
     assert!(persisted_after_resume.memory.run.is_none());
-    assert!(persisted_after_resume.memory.interrupted_turn);
+    assert!(persisted_after_resume.memory.recovery.interrupted_turn);
     assert_eq!(persisted_after_resume.memory.transcript.len(), 3);
 
     assert!(
@@ -329,7 +329,7 @@ async fn resume_agent_keeps_committed_transcript_when_tool_execution_was_interru
         .load_agent(&agent_id)
         .expect("load continued state")
         .expect("agent state");
-    assert!(!persisted_after_continue.memory.interrupted_turn);
+    assert!(!persisted_after_continue.memory.recovery.interrupted_turn);
 }
 
 #[tokio::test]

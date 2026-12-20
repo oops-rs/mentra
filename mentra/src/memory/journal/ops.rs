@@ -37,14 +37,11 @@ impl AgentMemory {
     }
 
     pub fn begin_run(&mut self, run_id: String, user_message: Message) -> Result<(), RuntimeError> {
-        // Only the current checkpoint travels with each state write. Archive
-        // its already committed value before replacing it. A crash between
-        // the copies is harmless: readers always prefer the current value.
-        if let Some(previous) = &self.state.accounting {
-            self.store.archive_accounting(previous)?;
-        }
         let item = transcript_item_from_message(user_message);
-        self.state.accounting = Some(crate::TurnAccounting::new(&self.agent_id, item.id.clone()));
+        self.replace_accounting(Some(crate::TurnAccounting::new(
+            &self.agent_id,
+            item.id.clone(),
+        )))?;
         self.open_run(run_id, item)
     }
 
@@ -54,22 +51,64 @@ impl AgentMemory {
         user_message: Message,
     ) -> Result<(), RuntimeError> {
         let mut item = transcript_item_from_message(user_message);
-        if let Some(accounting) = &self.state.accounting
-            && self
-                .state
-                .transcript
-                .entry(&accounting.turn_id.entry_id)
-                .is_none()
-        {
-            item.id = accounting.turn_id.entry_id.clone();
+        let target = self.state.recovery.replay_entry.clone();
+        self.select_accounting(target.as_ref())?;
+        if let Some(entry_id) = target {
+            item.id = entry_id;
         }
         self.open_run(run_id, item)
+    }
+
+    // Only the active checkpoint travels with each state write. Archive it
+    // before replacing it. A crash between copies is harmless because readers
+    // always prefer the current checkpoint.
+    fn replace_accounting(
+        &mut self,
+        next: Option<crate::TurnAccounting>,
+    ) -> Result<(), RuntimeError> {
+        if let Some(previous) = &self.state.accounting {
+            self.store.archive_accounting(previous)?;
+        }
+        self.state.accounting = next;
+        Ok(())
+    }
+
+    fn select_accounting(&mut self, entry: Option<&EntryId>) -> Result<(), RuntimeError> {
+        if self.accounting_entry() == entry {
+            return Ok(());
+        }
+        let next = if let Some(id) = entry {
+            let turn = crate::TurnId {
+                agent_id: self.agent_id.clone(),
+                entry_id: id.clone(),
+            };
+            Some(
+                self.store
+                    .archived_accounting(&turn)?
+                    .filter(|record| record.turn_id == turn)
+                    .ok_or_else(|| {
+                        RuntimeError::Store(format!("missing checkpoint for turn {id}"))
+                    })?,
+            )
+        } else {
+            // A legacy interrupted turn has no trustworthy usage baseline.
+            None
+        };
+        self.replace_accounting(next)
+    }
+
+    fn accounting_entry(&self) -> Option<&EntryId> {
+        self.state
+            .accounting
+            .as_ref()
+            .map(|record| &record.turn_id.entry_id)
     }
 
     fn open_run(&mut self, run_id: String, item: TranscriptItem) -> Result<(), RuntimeError> {
         self.state.run = Some(RunMemoryState::open(run_id, &self.state.transcript));
         self.state.pending_turn = None;
-        self.state.resumable_user_message = item.message.clone();
+        self.state.recovery.resumable_user_message = item.message.clone();
+        self.state.recovery.replay_entry = self.accounting_entry().cloned();
         self.push_transcript_item(item);
         self.persist()
     }
@@ -101,7 +140,7 @@ impl AgentMemory {
                 RuntimeError::Store("child tool call requires a committed turn".into())
             })?;
         run.child_dispatch_started = true;
-        self.state.resumable_user_message = None;
+        self.state.recovery.clear_replay();
         self.append_transcript_item(item)
     }
 
@@ -226,6 +265,8 @@ impl AgentMemory {
     /// that fails, or crashes before the model commits anything, rolls back
     /// to exactly the turn it set out to continue.
     pub fn begin_continuation(&mut self, run_id: String) -> Result<(), RuntimeError> {
+        let target = self.state.recovery.interrupted_entry.clone();
+        self.select_accounting(target.as_ref())?;
         self.state.run = Some(RunMemoryState::open(run_id, &self.state.transcript));
         self.state.pending_turn = None;
         self.persist()
@@ -236,8 +277,7 @@ impl AgentMemory {
         if let Some(run) = self.state.run.take() {
             self.state.context_views.extend(run.staged_views);
         }
-        self.state.resumable_user_message = None;
-        self.state.interrupted_turn = false;
+        self.state.recovery = Default::default();
         self.persist()
     }
 
@@ -267,10 +307,10 @@ impl AgentMemory {
 
         let interrupted_run_id = run.run_id.clone();
         if run.assistant_committed {
-            self.state.resumable_user_message = None;
+            self.state.recovery.clear_replay();
             self.state.context_views.extend(run.staged_views);
             match TurnState::of(&self.state.transcript) {
-                TurnState::Finished => self.state.interrupted_turn = false,
+                TurnState::Finished => self.state.recovery.clear_interruption(),
                 TurnState::Interrupted { unresolved } => self.close_interrupted_turn(&unresolved),
             }
         } else {
@@ -289,7 +329,8 @@ impl AgentMemory {
         if let Some(message) = closing_message(unresolved) {
             self.push_transcript_item(transcript_item_from_message(message));
         }
-        self.state.interrupted_turn = true;
+        self.state.recovery.interrupted_turn = true;
+        self.state.recovery.interrupted_entry = self.accounting_entry().cloned();
     }
 
     /// Whether the transcript ends inside a turn a crash interrupted, which
@@ -306,7 +347,7 @@ impl AgentMemory {
                 TurnState::Interrupted { .. }
             );
         }
-        self.state.interrupted_turn
+        self.state.recovery.interrupted_turn
     }
 
     /// Moves the transcript leaf back to `id` and re-derives history.
@@ -319,11 +360,11 @@ impl AgentMemory {
             .map_err(RuntimeError::Branch)?;
         // The next turn now starts from `id`, chosen by the host, so whatever
         // turn the old leaf was interrupted in is no longer the one to finish.
-        self.state.interrupted_turn = false;
+        self.state.recovery.clear_interruption();
         if changed {
             // Replaying the same entry under another parent would change
             // its immutable identity and charge the abandoned turn.
-            self.state.resumable_user_message = None;
+            self.state.recovery.clear_replay();
         }
         self.sync_history_cache();
         self.persist()?;
@@ -352,7 +393,7 @@ impl AgentMemory {
     }
 
     pub fn resumable_user_message(&self) -> Option<&Message> {
-        self.state.resumable_user_message.as_ref()
+        self.state.recovery.resumable_user_message.as_ref()
     }
 
     pub fn snapshot_view(&self) -> AgentSnapshotMemoryView {
