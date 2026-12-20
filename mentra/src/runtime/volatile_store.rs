@@ -219,6 +219,21 @@ impl AgentStore for VolatileRuntimeStore {
         Ok(())
     }
 
+    fn save_pending_turn(
+        &self,
+        agent_id: &str,
+        _base_revision: u64,
+        memory: &AgentMemoryState,
+    ) -> Result<(), RuntimeError> {
+        let mut state = self.lock();
+        let saved = state.agent_memory.get_mut(agent_id).ok_or_else(|| {
+            RuntimeError::Store(format!("missing preview base for agent '{agent_id}'"))
+        })?;
+        saved.pending_turn.clone_from(&memory.pending_turn);
+        saved.revision = memory.revision;
+        Ok(())
+    }
+
     fn delete_agent(&self, agent_id: &str) -> Result<(), RuntimeError> {
         let mut state = self.lock();
         state.agents.remove(agent_id);

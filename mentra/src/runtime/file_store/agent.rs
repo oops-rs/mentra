@@ -1,6 +1,7 @@
 //! [`AgentStore`] on files: `agent.json` is the record and the commit point
 //! of agent creation, `state.json` the authoritative working-memory snapshot
-//! (entry ids only), `transcript.jsonl` the entry contents, `leaf` the
+//! (source entries by ID), `pending.json` the current streaming preview,
+//! `transcript.jsonl` the entry contents, `leaf` the
 //! active entry id for tools that read no JSON.
 
 use std::collections::HashMap;
@@ -19,7 +20,7 @@ use crate::{
 use super::{
     super::store::{
         AgentStore, LoadedAgentState, PermissionRuleContext, PermissionRuleStore,
-        PersistedAgentRecord, now_secs,
+        PersistedAgentRecord, Preview, now_secs,
     },
     FileRuntimeStore, RuntimeError, SCHEMA_VERSION, fs_util, lock_unpoisoned, parse_versioned,
     store_error, to_pretty_json, transcript_log,
@@ -27,6 +28,7 @@ use super::{
 
 const AGENT_FILE: &str = "agent.json";
 const STATE_FILE: &str = "state.json";
+const PENDING_FILE: &str = "pending.json";
 const TRANSCRIPT_FILE: &str = "transcript.jsonl";
 const LEAF_FILE: &str = "leaf";
 
@@ -78,6 +80,12 @@ struct RunFile {
     baseline: RunBaseline<TranscriptShape>,
     #[serde(default, skip_serializing_if = "ContextViews::is_empty")]
     staged_views: ContextViews,
+}
+
+#[derive(Serialize, Deserialize)]
+struct PendingFile<'a> {
+    schema: u32,
+    preview: Preview<'a>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -147,6 +155,22 @@ impl AgentStore for FileRuntimeStore {
         memory: &AgentMemoryState,
     ) -> Result<(), RuntimeError> {
         self.save_memory(agent_id, memory)
+    }
+
+    fn save_pending_turn(
+        &self,
+        agent_id: &str,
+        base_revision: u64,
+        memory: &AgentMemoryState,
+    ) -> Result<(), RuntimeError> {
+        let file = PendingFile {
+            schema: SCHEMA_VERSION,
+            preview: Preview::capture(base_revision, memory)?,
+        };
+        let log = self.transcript_log(agent_id);
+        let _guard = lock_unpoisoned(&log);
+        let path = self.agent_dir(agent_id).join(PENDING_FILE);
+        fs_util::atomic_replace(&path, to_pretty_json(&file)?.as_bytes())
     }
 
     fn link_turn(&self, parent: &crate::TurnId, child: &crate::TurnId) -> Result<(), RuntimeError> {
@@ -371,6 +395,10 @@ impl FileRuntimeStore {
             to_pretty_json(&state_file)?.as_bytes(),
         )?;
 
+        // A crash before cleanup leaves a preview for the old revision.
+        // A reader can never apply it to the new snapshot.
+        let _ = std::fs::remove_file(dir.join(PENDING_FILE));
+
         // 3. The convenience pointer, kept last so it never names an entry
         //    the log has not committed.
         let leaf_path = dir.join(LEAF_FILE);
@@ -409,7 +437,14 @@ fn finish_load(
     };
     let state_file: StateFile = parse_versioned(&state_contents, STATE_FILE)?;
     let entries = transcript_log::read_log(&dir.join(TRANSCRIPT_FILE))?;
-    let memory = compose_memory(state_file, &entries)?;
+    let mut memory = compose_memory(state_file, &entries)?;
+    if memory.run.is_some()
+        && let Some(json) = fs_util::read_optional(&dir.join(PENDING_FILE))?
+    {
+        parse_versioned::<PendingFile<'_>>(&json, PENDING_FILE)?
+            .preview
+            .apply(&mut memory);
+    }
 
     Ok(LoadedAgentState {
         record: agent_file.record,

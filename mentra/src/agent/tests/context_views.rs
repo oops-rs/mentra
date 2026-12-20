@@ -1,6 +1,8 @@
 //! The public history is the working context. The replay tree stays intact
 //! and can supply different contexts for two leaves with a common ancestor.
 
+mod preview;
+
 use std::{fs, path::PathBuf};
 
 use crate::{

@@ -56,7 +56,7 @@ impl RecoveryTargets {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PendingTurnState {
     pub current_text: String,
     pub pending_tool_uses: Vec<PendingToolUseSummary>,

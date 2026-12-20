@@ -19,6 +19,8 @@ pub(crate) struct AgentMemory {
     store: Arc<dyn RuntimeStore>,
     state: AgentMemoryState,
     history_cache: WorkingHistory,
+    /// The last full snapshot. All previews of one response refer to it.
+    base_revision: u64,
 }
 
 impl AgentMemory {
@@ -31,6 +33,7 @@ impl AgentMemory {
         Self {
             agent_id: agent_id.into(),
             store,
+            base_revision: state.revision,
             state,
             history_cache,
         }
@@ -168,8 +171,21 @@ impl AgentMemory {
     }
 
     pub fn update_pending_turn(&mut self, pending: PendingTurnState) -> Result<(), RuntimeError> {
-        self.state.pending_turn = Some(pending);
-        self.persist()
+        if self.state.pending_turn.as_ref() == Some(&pending) {
+            return Ok(());
+        }
+        let previous = self.state.pending_turn.replace(pending);
+        let revision = self.state.revision;
+        self.state.revision = revision.saturating_add(1);
+        if let Err(error) =
+            self.store
+                .save_pending_turn(&self.agent_id, self.base_revision, &self.state)
+        {
+            self.state.pending_turn = previous;
+            self.state.revision = revision;
+            return Err(error);
+        }
+        Ok(())
     }
 
     /// Commit the normalized message and the report with the same state write.
@@ -222,13 +238,11 @@ impl AgentMemory {
         &mut self,
         update: impl FnOnce(&mut crate::TurnAccounting),
     ) -> Result<(), RuntimeError> {
-        let revision = self.state.revision;
         let previous = self.state.accounting.clone();
         if let Some(accounting) = &mut self.state.accounting {
             update(accounting);
         }
         if let Err(error) = self.persist() {
-            self.state.revision = revision;
             self.state.accounting = previous;
             return Err(error);
         }
@@ -451,8 +465,14 @@ impl AgentMemory {
     }
 
     fn persist(&mut self) -> Result<(), RuntimeError> {
-        self.state.revision = self.state.revision.saturating_add(1);
-        self.store.save_agent_memory(&self.agent_id, &self.state)
+        let revision = self.state.revision;
+        self.state.revision = revision.saturating_add(1);
+        if let Err(error) = self.store.save_agent_memory(&self.agent_id, &self.state) {
+            self.state.revision = revision;
+            return Err(error);
+        }
+        self.base_revision = self.state.revision;
+        Ok(())
     }
 }
 

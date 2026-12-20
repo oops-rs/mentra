@@ -22,6 +22,8 @@ use super::error::RuntimeError;
 
 #[cfg(test)]
 pub(crate) mod permission_contract;
+mod preview;
+pub(crate) use preview::Preview;
 
 static NEXT_STORE_ID: AtomicU64 = AtomicU64::new(1);
 #[cfg(test)]
@@ -90,6 +92,18 @@ pub trait AgentStore: Send + Sync {
         agent_id: &str,
         memory: &AgentMemoryState,
     ) -> Result<(), RuntimeError>;
+    /// Only the pending response and the revision changed. The default
+    /// persists the full state. A store can isolate the preview as long as
+    /// a load reconstructs that same state and the next commit supersedes it.
+    fn save_pending_turn(
+        &self,
+        agent_id: &str,
+        _base_revision: u64,
+        memory: &AgentMemoryState,
+    ) -> Result<(), RuntimeError> {
+        self.save_agent_memory(agent_id, memory)
+    }
+
     /// Associate a delegated turn with its accounting parent before dispatch.
     /// Re-registering the same pair must be idempotent.
     #[doc(hidden)]

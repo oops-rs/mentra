@@ -8,7 +8,8 @@
 //! <root>/
 //!   agents/<agent-id>/
 //!     agent.json        the agent record and its store timestamps   (atomic replace)
-//!     state.json        working memory minus entry contents         (atomic replace)
+//!     state.json        committed state and projected context       (atomic replace)
+//!     pending.json      latest preview for an open response          (atomic replace)
 //!     transcript.jsonl  one transcript entry per line               (append-only)
 //!     leaf              the active entry id                         (atomic replace)
 //!     turns/<entry-id>/accounting.json  previous checkpoint        (atomic replace)
@@ -23,9 +24,11 @@
 //!
 //! ## Durability model
 //!
-//! Appending transcript entries is the common write: each save appends the
-//! entries the log does not yet hold, then replaces `state.json`, then
-//! `leaf`. Atomic replaces go through a temp file in the same directory,
+//! Each changed preview replaces only `pending.json`. A load uses the
+//! preview if both the run ID and the base revision match `state.json`.
+//! A commit appends the entries the log does not yet hold, replaces
+//! `state.json`, removes the preview, and refreshes the `leaf` pointer.
+//! Atomic replaces go through a temp file in the same directory,
 //! fsync, and rename; appends fsync at each commit point. A crash leaves at
 //! most a truncated final `transcript.jsonl` line, which the reader skips
 //! and the next append starts on a fresh line; a leftover temp file is

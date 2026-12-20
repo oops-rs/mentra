@@ -266,6 +266,16 @@ impl AgentStore for HybridRuntimeStore {
         self.inner.delete_agent(agent_id)
     }
 
+    fn save_pending_turn(
+        &self,
+        agent_id: &str,
+        base_revision: u64,
+        memory: &crate::memory::journal::AgentMemoryState,
+    ) -> Result<(), RuntimeError> {
+        self.inner
+            .save_pending_turn(agent_id, base_revision, memory)
+    }
+
     fn link_turn(&self, parent: &crate::TurnId, child: &crate::TurnId) -> Result<(), RuntimeError> {
         self.inner.link_turn(parent, child)
     }

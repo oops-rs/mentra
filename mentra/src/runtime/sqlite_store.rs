@@ -23,7 +23,7 @@ use crate::{
 use super::error::RuntimeError;
 use super::store::{
     AgentStore, AuditStore, LeaseStore, LoadedAgentState, PermissionRuleContext,
-    PermissionRuleStore, PersistedAgentRecord, RunStore, TaskStateSnapshot, TaskStore,
+    PermissionRuleStore, PersistedAgentRecord, Preview, RunStore, TaskStateSnapshot, TaskStore,
     canonicalize_permission_rules, default_store_dir, next_id, now_secs,
 };
 
@@ -467,6 +467,10 @@ impl SqliteRuntimeStore {
                 state_json TEXT NOT NULL,
                 updated_at INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS agent_pending_turn (
+                agent_id TEXT PRIMARY KEY REFERENCES agent_memory(agent_id) ON DELETE CASCADE,
+                pending_json TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS turn_delegations (
                 agent_id TEXT NOT NULL,
                 entry_id TEXT NOT NULL,
@@ -755,6 +759,12 @@ impl SqliteRuntimeStore {
             ],
         )
         .map_err(sqlite_error)?;
+        // Same transaction as the assistant message and its accounting.
+        conn.execute(
+            "DELETE FROM agent_pending_turn WHERE agent_id = ?1",
+            params![agent_id],
+        )
+        .map_err(sqlite_error)?;
         Ok(())
     }
 
@@ -855,6 +865,30 @@ impl AgentStore for SqliteRuntimeStore {
             .map_err(sqlite_error)?;
         self.write_agent_memory(&tx, agent_id, memory)?;
         tx.commit().map_err(sqlite_error)
+    }
+
+    fn save_pending_turn(
+        &self,
+        agent_id: &str,
+        base_revision: u64,
+        memory: &AgentMemoryState,
+    ) -> Result<(), RuntimeError> {
+        let preview = Preview::capture(base_revision, memory)?;
+        let written = self
+            .open()?
+            .execute(
+                "INSERT INTO agent_pending_turn (agent_id, pending_json)
+             SELECT agent_id, ?2 FROM agent_memory WHERE agent_id = ?1 AND revision = ?3
+             ON CONFLICT(agent_id) DO UPDATE SET pending_json = excluded.pending_json",
+                params![agent_id, to_json(&preview)?, base_revision as i64],
+            )
+            .map_err(sqlite_error)?;
+        if written == 0 {
+            return Err(RuntimeError::Store(format!(
+                "missing preview base for agent '{agent_id}'"
+            )));
+        }
+        Ok(())
     }
 
     fn link_turn(&self, parent: &crate::TurnId, child: &crate::TurnId) -> Result<(), RuntimeError> {
@@ -966,11 +1000,17 @@ impl AgentStore for SqliteRuntimeStore {
 
         let memory = conn
             .query_row(
-                "SELECT state_json FROM agent_memory WHERE agent_id = ?1",
+                "SELECT state_json, pending_json FROM agent_memory
+                 LEFT JOIN agent_pending_turn USING(agent_id) WHERE agent_id = ?1",
                 params![agent_id],
                 |row| {
                     let state_json: String = row.get(0)?;
-                    from_json(&state_json).map_err(to_sql_error)
+                    let mut state = from_json(&state_json).map_err(to_sql_error)?;
+                    if let Some(json) = row.get::<_, Option<String>>(1)? {
+                        let preview: Preview<'_> = from_json(&json).map_err(to_sql_error)?;
+                        preview.apply(&mut state);
+                    }
+                    Ok(state)
                 },
             )
             .optional()
