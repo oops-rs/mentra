@@ -143,6 +143,9 @@ impl Agent {
         bounds: &CompactionBounds,
         run_options: Option<&RunOptions>,
     ) -> Result<Option<CompactionDetails>, RuntimeError> {
+        if run_options.is_none() {
+            self.settle_dropped_run()?;
+        }
         if self.history().is_empty() {
             return Ok(None);
         }

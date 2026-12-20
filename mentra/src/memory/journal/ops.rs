@@ -295,11 +295,23 @@ impl AgentMemory {
     /// Whether the transcript ends inside a turn a crash interrupted, which
     /// [`begin_continuation`](Self::begin_continuation) picks back up.
     pub fn has_interrupted_turn(&self) -> bool {
+        if self
+            .state
+            .run
+            .as_ref()
+            .is_some_and(|run| run.assistant_committed)
+        {
+            return matches!(
+                TurnState::of(&self.state.transcript),
+                TurnState::Interrupted { .. }
+            );
+        }
         self.state.interrupted_turn
     }
 
     /// Moves the transcript leaf back to `id` and re-derives history.
     pub fn branch_from(&mut self, id: &EntryId) -> Result<usize, RuntimeError> {
+        let changed = self.state.transcript.leaf() != Some(id);
         let moved = self
             .state
             .transcript
@@ -308,6 +320,11 @@ impl AgentMemory {
         // The next turn now starts from `id`, chosen by the host, so whatever
         // turn the old leaf was interrupted in is no longer the one to finish.
         self.state.interrupted_turn = false;
+        if changed {
+            // Replaying the same entry under another parent would change
+            // its immutable identity and charge the abandoned turn.
+            self.state.resumable_user_message = None;
+        }
         self.sync_history_cache();
         self.persist()?;
         Ok(moved)

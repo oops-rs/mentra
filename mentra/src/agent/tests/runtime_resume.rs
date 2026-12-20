@@ -1394,3 +1394,81 @@ fn latest_team_inbox_text(request: &crate::provider::Request<'_>) -> Option<Stri
         })
     })
 }
+
+#[tokio::test]
+async fn reusing_a_live_agent_after_dropping_a_run_matches_reopening_the_journal() {
+    use super::support::StreamScript;
+    use crate::runtime::{RuntimeError, VolatileRuntimeStore};
+    let model = model_info("model", BuiltinProvider::Anthropic);
+    let provider = ScriptedProvider::new(
+        BuiltinProvider::Anthropic,
+        vec![model.clone()],
+        vec![
+            StreamScript::Pending,
+            text_stream(&model.id, "first answer"),
+            tool_use_stream(&model.id, "tool", "details_tool", "{}"),
+            StreamScript::Pending,
+            text_stream(&model.id, "after result"),
+            StreamScript::Pending,
+            text_stream(&model.id, "on another branch"),
+        ],
+    );
+    let runtime = Runtime::empty_builder()
+        .with_store(VolatileRuntimeStore::new())
+        .with_provider_instance(provider.clone())
+        .with_tool(DetailsTool)
+        .build()
+        .unwrap();
+    let mut agent = runtime.spawn("agent", model).unwrap();
+    for (count, question) in [(1, "first question"), (4, "run tool"), (6, "abandoned")] {
+        tokio::select! {
+            result = agent.send(vec![ContentBlock::text(question)]) => panic!("unexpected result {result:?}"),
+            () = wait_for_recorded_requests(&provider, count) => {}
+        }
+        let before = agent.turn_accounting().unwrap().unwrap();
+        match count {
+            1 => {
+                assert_eq!(agent.resume().await.unwrap().text(), "first answer");
+                assert_eq!(agent.transcript().len(), 2);
+                assert_eq!(agent.transcript().items()[0].id, before.turn_id.entry_id);
+            }
+            4 => {
+                assert!(agent.has_interrupted_turn());
+                assert!(matches!(
+                    agent.resume().await,
+                    Err(RuntimeError::NoResumableTurn)
+                ));
+                let answer = agent
+                    .continue_interrupted(Default::default())
+                    .await
+                    .unwrap();
+                assert_eq!(answer.text(), "after result");
+                assert_eq!(agent.transcript().len(), 6);
+                assert_eq!(
+                    agent.turn_accounting().unwrap().unwrap().turn_id,
+                    before.turn_id
+                );
+            }
+            _ => {
+                let first_answer = agent.transcript().items()[1].id.clone();
+                agent.branch_from(&first_answer).unwrap();
+                assert!(agent.transcript().entry(&before.turn_id.entry_id).is_none());
+                assert!(matches!(
+                    agent.resume().await,
+                    Err(RuntimeError::NoResumableTurn)
+                ));
+                agent
+                    .send(vec![ContentBlock::text("abandoned")])
+                    .await
+                    .unwrap();
+                assert_ne!(
+                    agent.turn_accounting().unwrap().unwrap().turn_id,
+                    before.turn_id
+                );
+                assert_eq!(agent.transcript().archived().len(), 4);
+                assert_eq!(agent.transcript().len(), 4);
+            }
+        }
+    }
+    assert_eq!(provider.recorded_requests().await.len(), 7);
+}

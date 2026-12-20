@@ -37,7 +37,7 @@ impl Agent {
     /// Cleared once any run finishes, or by
     /// [`branch_from`](Self::branch_from).
     pub fn has_interrupted_turn(&self) -> bool {
-        self.memory.has_interrupted_turn() || self.memory.has_open_child_dispatch()
+        self.memory.has_interrupted_turn()
     }
 
     /// Continues an interrupted turn from the transcript's end, without
@@ -70,6 +70,9 @@ impl Agent {
         &mut self,
         options: RunOptions,
     ) -> Result<Message, RuntimeError> {
+        // The dropped future may have committed a tool round. Decide
+        // whether replay is possible only after recovering it.
+        self.settle_dropped_run()?;
         let content = self
             .memory
             .resumable_user_message()
@@ -99,12 +102,7 @@ impl Agent {
         mut options: RunOptions,
     ) -> Result<Message, RuntimeError> {
         self.idle_requested = false;
-        // The caller can drop the run future while keeping this Agent. The
-        // next run must repair its open composition before opening a new one.
-        if self.memory.has_open_child_dispatch() {
-            self.recover_interrupted_composition()?;
-            self.fail_run_checkpoint("Interrupted during tool composition")?;
-        }
+        self.settle_dropped_run()?;
         if matches!(start, RunStart::Continuation) && !self.memory.has_interrupted_turn() {
             return Err(RuntimeError::NoInterruptedTurn);
         }
@@ -171,7 +169,7 @@ impl Agent {
             Err(error) => {
                 self.idle_requested = false;
                 if self.memory.has_open_child_dispatch() {
-                    self.recover_interrupted_composition()?;
+                    self.recover_committed_run()?;
                 } else {
                     self.requeue_inflight_steering();
                     self.requeue_inflight_team_messages()?;
@@ -191,7 +189,31 @@ impl Agent {
         }
     }
 
-    fn recover_interrupted_composition(&mut self) -> Result<(), RuntimeError> {
+    /// Dropping the future releases the mutable borrow without executing
+    /// either finalization arm. Recover the journal before a later operation
+    /// can change its path, replace its run or adopt its staged views.
+    pub(super) fn settle_dropped_run(&mut self) -> Result<(), RuntimeError> {
+        let Some(run) = &self.memory.state().run else {
+            return Ok(());
+        };
+        if run.assistant_committed {
+            self.recover_committed_run()?;
+        } else {
+            self.memory.recover()?;
+            self.sync_memory_snapshot();
+            self.requeue_inflight_steering();
+            self.requeue_inflight_team_messages()?;
+            self.requeue_inflight_background_notifications();
+        }
+        self.auto_compact_floor = None;
+        self.set_status(AgentStatus::Interrupted);
+        self.persist_agent_record()?;
+        self.update_run_state("interrupted", Some("run future dropped"))?;
+        self.current_run = None;
+        Ok(())
+    }
+
+    fn recover_committed_run(&mut self) -> Result<(), RuntimeError> {
         // Effects may have escaped the process. Keep the committed transcript
         // and close unresolved calls through the same path as crash recovery.
         self.memory.recover()?;

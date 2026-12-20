@@ -603,6 +603,7 @@ impl Agent {
         &mut self,
         entry: &crate::transcript::EntryId,
     ) -> Result<usize, RuntimeError> {
+        self.settle_dropped_run()?;
         let moved = self.memory.branch_from(entry)?;
         self.auto_compact_floor = None;
         self.sync_memory_snapshot();
