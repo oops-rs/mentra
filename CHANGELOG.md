@@ -1,5 +1,63 @@
 # Changelog
 
+## 0.39.0 — 2026-12-20
+
+Mentra now preserves the original conversation tree across compaction. Hosts
+can recover turn usage and tool charges even if the process exited before
+the corresponding notification.
+
+**Back up the store before upgrading.** This release changes Rust APIs and
+the persisted working snapshot. Rust 1.88 remains supported.
+`mentra-provider` stays at 0.11.1.
+
+### Host accounting
+
+- Read `Runtime::latest_turn_accounting(agent_id)` or
+  `Session::turn_accounting()`. Keep the returned `TurnId` and use
+  `Runtime::turn_accounting(&id)` for later reads. Each checkpoint replaces
+  the previous observation for that key. Identical inputs get distinct keys.
+- `usage: None` means there was no reported sample. An all-zero sample is
+  present and counts toward `usage_samples`. In-run compaction and delegated
+  reports follow the runner's accounting rules.
+- `tool_charges` counts accepted reservations, including nested dispatch.
+  A child agent has its own tool budget. Keep linked child records until
+  totals have been collected. Hosts own inbox IDs, external receipts, total
+  limits and event delivery.
+
+### History, context and memory
+
+- Use `Session::replay()` or `Agent::transcript()` for source entries.
+  `history()` returns the working messages for the selected branch.
+  Compaction events count entries in the resulting view. Source history
+  and archived branches retain their storage cost.
+- Both summarizers receive bounded, paired tool evidence. Opaque host
+  details, private reasoning and image payloads stay out. Volatile stores
+  create no transcript snapshots. A retention limit of zero skips writing
+  and pruning extra snapshots.
+- Successful runs publish their summaries and original episode together.
+  Automatic recall follows the active path. Explicit search remains
+  agent-wide. Search indexing is best effort after finalization.
+- Streaming previews update separately from full snapshots. A dropped
+  future is recovered before the live agent reuses the path.
+
+### Migration from 0.38.x
+
+- `mentra::compaction::CompactionRequest::transcript_dir` and
+  `transcript_path` on `CompactionOutcome`, `CompactionDetails` and
+  `RuntimeHookEvent::MemoryCompactionProposed` now use `Option<PathBuf>`.
+  Custom engines must honor `None`. The runtime owns source archives.
+  `CompactionConfig::transcript_dir` remains a `PathBuf`.
+- `AgentTranscript::new` links a fresh path in its supplied order.
+  Custom `AgentStore` implementations must support checkpoint archival,
+  reads and delegated turn links. A full-save fallback handles previews.
+- File schema 1 and legacy SQLite journals remain readable. After the new
+  runtime saves a working snapshot, older binaries cannot resume it.
+  Restore the backup to downgrade. Earlier usage and previously removed
+  source entries cannot be reconstructed.
+
+See [the architecture decision and measurements](https://github.com/oops-rs/mentra/blob/v0.39.0/docs/adr/0008-conversation-history-and-model-context.md)
+and [the Rust host example](https://github.com/oops-rs/mentra/blob/v0.39.0/mentra/README.md#recoverable-turn-accounting).
+
 ## 0.38.3 — 2026-12-18
 
 Additive. mentra-provider is unchanged at 0.11.1.
