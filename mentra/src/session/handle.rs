@@ -458,7 +458,8 @@ impl Session {
         self.agent.set_name(name)
     }
 
-    /// Compacts this session's transcript now, without waiting for a threshold.
+    /// Builds a compact working view at the current leaf. The source tree
+    /// remains available through [`Self::replay`].
     ///
     /// The model can already ask for this through the `compact` intrinsic; the
     /// person whose session it is could not. `instructions` says what to keep
@@ -667,7 +668,7 @@ impl Session {
         self.finish_turn(turn, result)
     }
 
-    /// Accounting for the most recently opened user turn, including after recovery.
+    /// Accounting for the most recently selected turn, including after recovery.
     /// Its identity outlives this session handle.
     pub fn turn_accounting(&self) -> Result<Option<crate::TurnAccounting>, RuntimeError> {
         self.agent.turn_accounting()

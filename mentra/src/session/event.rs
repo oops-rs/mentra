@@ -218,6 +218,8 @@ pub enum SessionEvent {
     CompactionStarted {
         agent_id: String,
     },
+    /// A new working view was applied. The original source tree is unchanged.
+    /// The resulting length counts view entries, including journal-only entries.
     CompactionCompleted {
         agent_id: String,
         replaced_items: usize,
@@ -228,9 +230,8 @@ pub enum SessionEvent {
     },
     /// Tool-result bodies were reduced in one provider-request projection.
     ///
-    /// Unlike [`CompactionCompleted`](Self::CompactionCompleted), this does not
-    /// describe a canonical transcript rewrite. The pre-projection content in
-    /// the canonical transcript is unchanged.
+    /// The reduction is local to one request. The working view and the
+    /// canonical transcript both keep the original content.
     RequestToolResultsElided {
         agent_id: String,
         policy: RequestToolResultElisionPolicy,

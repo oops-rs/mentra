@@ -63,6 +63,8 @@ pub struct CompactionDetails {
     pub preserved_items: usize,
     pub preserved_user_turns: usize,
     pub preserved_delegation_results: usize,
+    /// Entries in the resulting view, including journal-only entries.
+    /// The source tree and its original IDs remain available for replay.
     pub resulting_transcript_len: usize,
     pub extracted_facts_count: usize,
     pub summary_preview: String,

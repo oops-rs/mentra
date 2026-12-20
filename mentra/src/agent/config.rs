@@ -127,11 +127,10 @@ pub enum AutoCompactTrigger {
     WindowShareOnly,
 }
 
-/// Controls request-only tool-result projection and canonical summary compaction.
+/// Controls persistent summary views and per-request tool-result projection.
 ///
-/// These mechanisms are separate. Request-only elision changes a cloned main
-/// model request and does not further change the persisted transcript. Summary
-/// compaction replaces canonical transcript items and persists the result.
+/// A summary view is anchored to a source leaf. Elision affects one model
+/// request. Both preserve the original transcript and its archived branches.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CompactionConfig {
     /// How many of the most recent tool results remain unchanged when the

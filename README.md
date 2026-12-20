@@ -27,6 +27,7 @@ An agent runtime for building tool-using LLM applications with Rust. It is:
 
 [Crate README](./mentra/README.md) |
 [Responses Coding Agent Guide](./docs/responses-coding-agent.md) |
+[Conversation history and model context](./docs/adr/0008-conversation-history-and-model-context.md) |
 [API Docs](https://docs.rs/mentra) |
 [Examples](./examples) |
 [Issues](https://github.com/oops-rs/mentra/issues)

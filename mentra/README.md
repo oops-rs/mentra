@@ -1099,7 +1099,7 @@ For CLI-style coding or analysis tools, the usual setup is:
 - scope shell and file access with `RuntimePolicy`
 - keep application-specific output paths in app context for custom tools
 - switch behavior per mode by changing `AgentConfig::tool_profile`, not by rebuilding the runtime
-- inspect `agent.history()` after the run when you want to render a compact tool log or transcript summary
+- use `agent.transcript()` for replay and `agent.history()` for working messages
 
 The `cli_runtime` example in the workspace examples crate shows this pattern end to end with custom tools, policy setup, mode-specific tool surfaces, and transcript inspection.
 
@@ -1141,17 +1141,43 @@ Agents automatically recall from long-term memory by default. When you use `Runt
 
 `MemoryConfig` controls recall and write behavior per agent. The default configuration enables automatic recall and memory write tools, which is useful for long-running assistants and teammate workflows. Disable write tools when you want recall without model-initiated mutation.
 
+The runtime indexes successful run episodes by run ID. Each episode covers
+the original messages added by that run, even if the model worked from a
+summary. In-run summaries become searchable with their episode after
+finalization. A standalone summary can be indexed once its view commits.
+A failed search write does not undo a committed turn. Indexing is best effort
+and can add storage latency at the end of a run. The revision cursor for
+explicit `MemoryEngine::ingest` imports is independent of runtime run IDs.
+
+Automatic recall draws episodes and summaries from the selected path. Facts
+and pins remain agent-wide. Old records without source entries are eligible
+on a linear history and excluded from automatic recall once there are
+archived branches. Explicit search spans the whole agent. Use separate agents
+for access isolation.
+
 ## Context Compaction
 
-Mentra separates canonical summary compaction from two request-only projection policies:
+Use `Session::replay()` or `Agent::transcript()` to inspect the source tree,
+including archived branches and host-only details. `history()` returns the
+working messages on the active path. It includes the applicable summary and
+keeps assistant tool calls next to their results. A provider request can also
+apply result budgets, recall and provider-specific formatting.
 
-- **Summary compaction** is enabled by default. When estimated request context
-  crosses its threshold, Mentra writes the full transcript to the default
-  transcript directory and replaces older history with a model-generated
-  summary. The default threshold is 75% of a known model context window, with
-  50k tokens as the fallback when the window is unknown. The model can also call
-  the builtin `compact` tool explicitly. This changes canonical history and
-  emits the normal compaction events.
+- **Summary compaction** is enabled by default. The threshold is 75% of a
+  known context window, with 50k tokens as the fallback. The model can call
+  the builtin `compact` tool, or the host can call `Session::compact`.
+  A compaction saves a view at the current leaf. It keeps the source tree
+  intact. Returning to a branch restores the view that applies there.
+  The standard engine sends both summarizers the same bounded evidence,
+  including paired calls and results. It excludes host details, journal-only
+  child records, thinking and image payloads.
+- **Source snapshots** are optional JSONL files containing the original
+  entries, including archived branches and opaque host details. Protect the
+  directory accordingly. The default retains ten files. Set
+  `max_persisted_transcripts: Some(0)` to skip both writing and cleanup.
+  Volatile stores always skip both. `CompactionDetails::transcript_path`
+  is present only when an archive was written. These settings do not prune
+  the journal. Source entries and views still use space as a session grows.
 - **Request-only tool-result elision** is disabled by default. Setting
   `keep_recent_tool_results` to a finite `N` leaves the newest `N` projected
   results unchanged and replaces eligible older payloads over 100 bytes with
@@ -1238,6 +1264,19 @@ Override these defaults when needed:
 - use `Runtime::builder().with_store(...)` for the SQLite store
 - customize `AgentConfig::task.tasks_dir`, `AgentConfig::team.team_dir`, and `AgentConfig::compaction.transcript_dir` for task, team, and transcript storage
 
+### Upgrading to 0.39
+
+Back up the store before upgrading and use a single writer version. The new
+runtime reads 0.38.3 snapshots and interrupted runs. Once saved, the new
+working snapshot requires a 0.39 reader. Restore the backup to downgrade.
+Entries deleted by an older compactor cannot be recovered from their summary.
+
+Streaming previews are stored separately from committed history. SQLite and
+Hybrid use `agent_pending_turn`, and File uses `pending.json` beside
+`state.json`. Store loads combine only matching revisions. Use the runtime
+APIs for consistent reads. The file store continues to support recovery
+without a search index.
+
 ## Recoverable turn accounting
 
 Keep the agent ID when opening a conversation. A host can read the latest
@@ -1259,8 +1298,10 @@ fn read_turn(runtime: &Runtime, agent_id: &str) -> Result<Option<TurnAccounting>
 `Agent::turn_accounting()` and `Session::turn_accounting()` read the same
 latest checkpoint. Each new user input gets a distinct key consisting of
 the agent ID and original user entry ID. Explicit replay and interrupted
-continuation retain the logical key across run attempts. Branching and
-compacting the conversation do not refund spending. A missing or legacy
+continuation retain the logical key across run attempts. If an older
+interruption and a newer failed input coexist, the latest checkpoint follows
+the turn selected for the next attempt. Save both keys for independent reads.
+Branching and compacting the conversation do not refund spending. A missing or legacy
 checkpoint returns `None`. A checkpoint with `usage: None` has no reported
 sample. A zero report has `usage: Some(...)` and increments `usage_samples`.
 

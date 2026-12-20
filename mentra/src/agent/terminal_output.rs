@@ -314,9 +314,8 @@ impl Agent {
         tool_name: &str,
         accepted_call_id: Option<&str>,
     ) -> Option<(Value, Message)> {
-        // Generated names include a per-call timestamp and counter, so scanning
-        // the whole transcript remains stale-safe even if auto-compaction
-        // replaced earlier items and changed every numeric index during the run.
+        // Match the generated tool name and call ID on the source path.
+        // Compacted working messages do not carry opaque output details.
         let items = self.transcript().items();
         let expected_ids = items
             .iter()

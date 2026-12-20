@@ -35,8 +35,8 @@
 //! and the next append starts on a fresh line; a leftover temp file is
 //! ignored by every reader. `state.json` is the authoritative snapshot of
 //! which logged entries are live and in what order — the transcript tree in
-//! `transcript.jsonl` is the full history (abandoned branches and entries
-//! superseded by compaction or run rollback stay in the log), and `leaf` is
+//! `transcript.jsonl` is the full log (including abandoned branches and
+//! entries from rolled-back attempts), and `leaf` is
 //! a best-effort pointer for shell tools. A failed pointer update can
 //! leave it stale until the next full save. Recovery always uses the snapshot.
 //!

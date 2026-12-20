@@ -570,7 +570,7 @@ impl Agent {
         self.runtime.tool_audience()
     }
 
-    /// A non-consuming snapshot for the most recently opened user turn.
+    /// A non-consuming snapshot for the most recently selected user turn.
     /// Branching does not rewind charges. None means there is no checkpoint.
     pub fn turn_accounting(&self) -> Result<Option<TurnAccounting>, RuntimeError> {
         self.runtime.read_accounting(self.id(), None)
@@ -598,7 +598,7 @@ impl Agent {
     /// The abandoned entries stay in the transcript, reachable through
     /// [`children`](Self::children) — nothing is deleted, so the path just
     /// left can be returned to the same way. Returns how many entries left
-    /// the active path.
+    /// the active path. Changing the leaf clears the old replay target.
     pub fn branch_from(
         &mut self,
         entry: &crate::transcript::EntryId,

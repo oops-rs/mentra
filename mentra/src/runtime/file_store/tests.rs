@@ -222,7 +222,7 @@ fn a_replaced_transcript_loads_as_replaced_while_the_log_keeps_history() {
         .create_agent(&record, &original)
         .expect("create agent");
 
-    // What compaction does: install a wholly new transcript.
+    // Exercise a direct snapshot replacement as an older compactor would.
     let replacement = memory_with(transcript_of(&["summary of a-c", "d"]));
     store
         .save_agent_memory("agent-1", &replacement)

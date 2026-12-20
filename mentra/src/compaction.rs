@@ -217,17 +217,11 @@ pub enum CompactionExecutionMode {
     Remote,
 }
 
-/// The result of one compaction: a replacement [`AgentTranscript`] plus
-/// counts describing how it was built from the original.
+/// The next working view and diagnostics for a single compaction.
 ///
-/// **Metadata-preservation guarantee (mentra ADR-0001 §6).** Every item that
-/// survives into `transcript` — the untouched continuation tail, salvaged
-/// recent user turns, and salvaged recent delegation results — is copied
-/// **verbatim** from the original transcript, so any opaque
-/// [`TranscriptItem::details`] a host attached survives bit-for-bit. This
-/// holds by construction: mentra never rebuilds a preserved item from its
-/// projected [`crate::Message`] (which would drop `details`, a field that
-/// exists only on `TranscriptItem`); it clones the original item.
+/// Retained items preserve their original IDs, messages, kinds and host
+/// [`TranscriptItem::details`]. Parent links describe their position in
+/// this view. The journal keeps the original source links separately.
 ///
 /// The runtime owns the source transcript and its archive policy. A direct
 /// caller can request an additional snapshot via `transcript_dir`.
@@ -247,37 +241,22 @@ pub struct CompactionOutcome {
     /// two. Providers that report no usage contribute nothing; a reported
     /// `TokenUsage::default()` remains a real sample and is not filtered out.
     pub provider_usage: Vec<TokenUsage>,
-    /// Count of original items in the summarized prefix
-    /// (`required_tail_start_for_continuation`'s `preserve_from` split).
-    /// This counts every item in that prefix, **including** ones also
-    /// salvaged into `transcript` by `preserved_user_turns` /
-    /// `preserved_delegation_results` — from this count's point of view they
-    /// were replaced by the summary, even though their content (and
-    /// `details`) survives verbatim elsewhere in the replacement transcript.
-    /// It does not mean "gone".
+    /// Number of entries covered by the summary, including entries
+    /// retained separately in the resulting view.
     pub replaced_items: usize,
-    /// Count of items kept strictly because they are the untouched
-    /// continuation tail (outside the summarized prefix), independent of
-    /// `preserved_user_turns` / `preserved_delegation_results` below, which
-    /// count salvaged items pulled *out of* the summarized prefix instead.
-    /// The three counts are disjoint by construction.
+    /// Number of entries in the continuation tail outside that prefix.
     pub preserved_items: usize,
-    /// Count of recent user turns salvaged out of the summarized prefix and
-    /// copied verbatim (details included) into the replacement transcript.
+    /// Recent user entries also retained from the prefix.
     pub preserved_user_turns: usize,
-    /// Count of recent delegation results salvaged out of the summarized
-    /// prefix and copied verbatim (details included) into the replacement
-    /// transcript.
+    /// Recent delegation results also retained from the prefix.
     pub preserved_delegation_results: usize,
     pub diagnostics: CompactionDiagnostics,
 }
 
-/// Compacts an agent transcript into a shorter one carrying a summary of the
-/// discarded portion. See [`CompactionOutcome`] for the metadata-preservation
-/// contract every implementation must uphold: `details` on any item that
-/// survives compaction (tail, salvaged user turns, salvaged delegation
-/// results) is preserved bit-for-bit. Custom engines must honor an absent
-/// archive destination and keep opaque host details out of provider inputs.
+/// Builds a working view for a source path. A runtime supplies the current
+/// view and preserves the full source separately. Custom engines must keep
+/// retained IDs and details intact, honor an absent archive destination and
+/// exclude opaque host details from provider inputs.
 #[async_trait]
 pub trait CompactionEngine: Send + Sync {
     /// Compacts `request.transcript`, or returns `Ok(None)` when there is

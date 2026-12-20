@@ -754,7 +754,8 @@ impl Runtime {
         Agent::from_loaded(self.handle.with_tool_audience(audience), state, provider)
     }
 
-    /// Read the latest durable user turn without resuming or acquiring the agent.
+    /// Read the latest selected turn without resuming or acquiring the agent.
+    /// Replaying or continuing an earlier turn selects its original key.
     /// A legacy record, a missing agent, or an agent with no turns returns None.
     pub fn latest_turn_accounting(
         &self,
