@@ -362,8 +362,8 @@ impl ToolContext<'_> {
         let bounds = crate::compaction::CompactionBounds::from_run_options(&self.run_options);
         self.agent
             .compact_history(
-                self.agent.history().len().saturating_sub(1),
                 CompactionTrigger::Manual,
+                None,
                 &bounds,
                 Some(&self.run_options),
             )

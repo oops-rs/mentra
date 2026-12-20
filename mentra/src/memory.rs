@@ -5,9 +5,7 @@ mod hybrid_store;
 pub(crate) mod journal;
 
 pub use compaction::estimated_request_tokens;
-pub(crate) use compaction::{
-    ProjectedToolResultHistory, project_tool_result_history, required_tail_start_for_continuation,
-};
+pub(crate) use compaction::{ProjectedToolResultHistory, project_tool_result_history};
 pub use engine::{
     IngestOutcome, IngestRequest, MemoryCursor, MemoryEngine, MemoryHit, MemoryRecord,
     MemoryRecordKind, MemorySearchRequest, MemoryStore,

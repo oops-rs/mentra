@@ -1,6 +1,7 @@
 mod agent_tools;
 mod budgets;
 mod child_tools;
+mod context_views;
 mod deferred;
 mod event_tap;
 mod hook_authorization_order;

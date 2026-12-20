@@ -534,3 +534,72 @@ fn accounting_follows_the_input_across_rollback_replay_and_continuation() {
     assert_eq!(next.usage_samples, 0);
     assert_eq!(next.usage, None);
 }
+
+#[test]
+fn a_failed_continuation_discards_only_its_staged_context_at_the_same_leaf() {
+    let mut journal = memory();
+    journal
+        .begin_run("open".into(), Message::user(ContentBlock::text("request")))
+        .unwrap();
+    journal
+        .commit_assistant_message(Message::assistant(tool_use("one")), None)
+        .unwrap();
+    journal
+        .append_message(Message::user(tool_result("one", "done")))
+        .unwrap();
+    journal.recover().unwrap();
+    assert!(journal.has_interrupted_turn());
+    let source = journal.transcript().clone();
+    let view =
+        |text: &str| AgentTranscript::from_messages(vec![Message::user(ContentBlock::text(text))]);
+    assert!(
+        journal
+            .try_apply_compaction(journal.revision(), view("first"), &[])
+            .unwrap()
+    );
+    journal.begin_continuation("continuation".into()).unwrap();
+    assert!(
+        journal
+            .try_apply_compaction(journal.revision(), view("second"), &[])
+            .unwrap()
+    );
+    assert_eq!(journal.history(), view("second").to_messages());
+    assert_eq!(journal.transcript(), &source);
+    let restored: AgentMemoryState =
+        serde_json::from_slice(&serde_json::to_vec(journal.state()).unwrap()).unwrap();
+    let mut crash = AgentMemory::new(
+        "agent-recovery",
+        Arc::new(VolatileRuntimeStore::new()),
+        restored,
+    );
+    assert_eq!(crash.history(), journal.history());
+    crash.recover().unwrap();
+    journal.rollback_failed_run().unwrap();
+    for j in [&crash, &journal] {
+        assert_eq!(j.history(), view("first").to_messages());
+        assert_eq!(j.transcript(), &source);
+        assert!(j.has_interrupted_turn());
+    }
+}
+
+#[test]
+fn a_compacted_away_answer_cannot_turn_a_completed_run_into_an_interruption() {
+    let mut journal = memory();
+    journal
+        .begin_run("open".into(), Message::user(ContentBlock::text("question")))
+        .unwrap();
+    journal
+        .commit_assistant_message(Message::assistant(ContentBlock::text("done")), None)
+        .unwrap();
+    // A custom engine can choose an entirely synthetic output.
+    let projection =
+        AgentTranscript::from_messages(vec![Message::user(ContentBlock::text("summary"))]);
+    journal
+        .try_apply_compaction(journal.revision(), projection, &[])
+        .unwrap();
+    journal.recover().unwrap();
+    assert!(!journal.has_interrupted_turn());
+    assert_eq!(journal.transcript().items()[1].text(), "done");
+    assert_eq!(journal.history()[0].text(), "summary");
+    assert_eq!(journal.snapshot_view().history_len, 1);
+}

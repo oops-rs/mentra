@@ -104,13 +104,23 @@ impl From<AgentTranscriptWire> for AgentTranscript {
 }
 
 impl AgentTranscript {
-    pub fn new(items: Vec<TranscriptItem>) -> Self {
-        let mut transcript = Self {
+    /// Construct a fresh path in the supplied order. Items copied from a
+    /// different path keep their IDs and payloads, with parents local to
+    /// this path. Loading an existing tree uses its persisted links.
+    pub fn new(mut items: Vec<TranscriptItem>) -> Self {
+        let mut parent = None;
+        for item in &mut items {
+            item.parent_id = parent;
+            parent = Some(item.id.clone());
+        }
+        Self {
             items,
             archive: Vec::new(),
-        };
-        transcript.link_active_path();
-        transcript
+        }
+    }
+
+    pub(crate) fn into_items(self) -> Vec<TranscriptItem> {
+        self.items
     }
 
     /// Rebuilds a transcript from stored parts: the active path in order,

@@ -450,30 +450,6 @@ pub fn estimated_request_tokens(messages: &[Message], system: Option<&str>) -> u
     estimated
 }
 
-pub(crate) fn required_tail_start_for_continuation(history: &[Message]) -> usize {
-    let Some(last_index) = history.len().checked_sub(1) else {
-        return 0;
-    };
-    let last_message = &history[last_index];
-
-    if last_message.role == Role::User
-        && last_message
-            .content
-            .iter()
-            .any(|block| matches!(block, ContentBlock::ToolResult { .. }))
-        && last_index > 0
-        && history[last_index - 1].role == Role::Assistant
-        && history[last_index - 1]
-            .content
-            .iter()
-            .any(|block| matches!(block, ContentBlock::ToolUse { .. }))
-    {
-        last_index - 1
-    } else {
-        last_index
-    }
-}
-
 fn tool_name_index(history: &[Message]) -> HashMap<String, String> {
     let mut tool_names = HashMap::new();
 

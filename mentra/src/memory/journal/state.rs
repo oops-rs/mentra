@@ -1,11 +1,15 @@
 use serde::{Deserialize, Serialize};
 
+use super::ContextViews;
+
 use crate::{Message, agent::PendingToolUseSummary, transcript::AgentTranscript};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AgentMemoryState {
     #[serde(default, deserialize_with = "deserialize_transcript")]
     pub transcript: AgentTranscript,
+    #[serde(default, skip_serializing_if = "ContextViews::is_empty")]
+    pub(crate) context_views: ContextViews,
     pub pending_turn: Option<PendingTurnState>,
     pub resumable_user_message: Option<Message>,
     pub revision: u64,
@@ -37,6 +41,8 @@ pub struct RunMemoryState {
     pub run_id: String,
     #[serde(default, deserialize_with = "deserialize_transcript")]
     pub baseline_transcript: AgentTranscript,
+    #[serde(default, skip_serializing_if = "ContextViews::is_empty")]
+    pub(crate) staged_views: ContextViews,
     pub assistant_committed: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub child_dispatch_started: bool,

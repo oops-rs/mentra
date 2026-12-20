@@ -569,7 +569,8 @@ impl Agent {
         self.runtime.read_accounting(self.id(), None)
     }
 
-    /// Returns the committed transcript history.
+    /// Current working messages, including any summary active on this branch.
+    /// Use [`Self::transcript`] for the original conversation tree.
     pub fn history(&self) -> &[Message] {
         self.memory.history()
     }
@@ -595,7 +596,10 @@ impl Agent {
         &mut self,
         entry: &crate::transcript::EntryId,
     ) -> Result<usize, RuntimeError> {
-        self.memory.branch_from(entry)
+        let moved = self.memory.branch_from(entry)?;
+        self.auto_compact_floor = None;
+        self.sync_memory_snapshot();
+        Ok(moved)
     }
 
     /// The entries recorded as continuing from `entry`. More than one means

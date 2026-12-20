@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Message,
-    memory::journal::{AgentMemoryState, PendingTurnState, RunMemoryState},
+    memory::journal::{AgentMemoryState, ContextViews, PendingTurnState, RunMemoryState},
     session::PermissionRuleScope,
     transcript::{AgentTranscript, EntryId, TranscriptItem},
 };
@@ -50,6 +50,8 @@ struct StateFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     resumable_user_message: Option<Message>,
     transcript: TranscriptShape,
+    #[serde(default, skip_serializing_if = "ContextViews::is_empty")]
+    context_views: ContextViews,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     run: Option<RunFile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -76,6 +78,8 @@ struct RunFile {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     child_dispatch_started: bool,
     baseline: TranscriptShape,
+    #[serde(default, skip_serializing_if = "ContextViews::is_empty")]
+    staged_views: ContextViews,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -441,11 +445,13 @@ fn decompose_memory(memory: &AgentMemoryState) -> StateFile {
         pending_turn: memory.pending_turn.clone(),
         resumable_user_message: memory.resumable_user_message.clone(),
         transcript: shape_of(&memory.transcript),
+        context_views: memory.context_views.clone(),
         run: memory.run.as_ref().map(|run| RunFile {
             run_id: run.run_id.clone(),
             assistant_committed: run.assistant_committed,
             child_dispatch_started: run.child_dispatch_started,
             baseline: shape_of(&run.baseline_transcript),
+            staged_views: run.staged_views.clone(),
         }),
         interrupted_turn: memory.interrupted_turn,
     }
@@ -457,6 +463,7 @@ fn compose_memory(
 ) -> Result<AgentMemoryState, RuntimeError> {
     Ok(AgentMemoryState {
         transcript: transcript_from(&state.transcript, entries)?,
+        context_views: state.context_views,
         pending_turn: state.pending_turn,
         resumable_user_message: state.resumable_user_message,
         revision: state.revision,
@@ -467,6 +474,7 @@ fn compose_memory(
                 Ok::<_, RuntimeError>(RunMemoryState {
                     run_id: run.run_id,
                     baseline_transcript: transcript_from(&run.baseline, entries)?,
+                    staged_views: run.staged_views,
                     assistant_committed: run.assistant_committed,
                     child_dispatch_started: run.child_dispatch_started,
                 })

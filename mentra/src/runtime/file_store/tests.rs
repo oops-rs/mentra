@@ -169,6 +169,7 @@ fn a_run_baseline_round_trips_and_rolls_back_identically() {
             baseline_transcript: baseline.clone(),
             assistant_committed: false,
             child_dispatch_started: false,
+            staged_views: Default::default(),
         }),
         revision: 9,
         ..AgentMemoryState::default()

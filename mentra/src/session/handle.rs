@@ -495,9 +495,6 @@ impl Session {
         instructions: Option<&str>,
         bounds: crate::compaction::CompactionBounds,
     ) -> Result<Option<crate::agent::CompactionDetails>, RuntimeError> {
-        // The last turn stays whole, as it does for the intrinsic: compacting
-        // the exchange a caller just had is the one thing they did not ask for.
-        let preserve_from = self.agent.history().len().saturating_sub(1);
         // A compaction outside a turn still has something to say. The event
         // forwarder is otherwise installed only between `begin_turn` and
         // `finish_turn`, so the agent's `ContextCompacted` had no tap and a
@@ -507,8 +504,7 @@ impl Session {
         let (event_tap, forwarded_seq) = self.install_agent_event_forwarder();
         let result = self
             .agent
-            .compact_history_with_instructions(
-                preserve_from,
+            .compact_history(
                 crate::agent::CompactionTrigger::Manual,
                 instructions,
                 &bounds,
@@ -802,7 +798,8 @@ impl Session {
         }
     }
 
-    /// Returns the committed message history.
+    /// Current working messages, including any summary active on this branch.
+    /// [`Self::replay`] retains the source tree.
     pub fn history(&self) -> &[Message] {
         self.agent.history()
     }

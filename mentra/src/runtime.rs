@@ -836,7 +836,7 @@ impl Runtime {
                         name: state.record.name,
                         is_teammate: state.record.teammate_identity.is_some(),
                         status: state.record.status,
-                        history_len: state.memory.transcript.len(),
+                        history_len: state.memory.history_len(),
                         created_at: state.created_at,
                         updated_at: state.updated_at,
                     })

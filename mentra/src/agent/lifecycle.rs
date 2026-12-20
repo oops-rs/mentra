@@ -170,6 +170,7 @@ impl Agent {
                     self.requeue_inflight_background_notifications();
                     self.restore_task_state(tasks_before_run, rounds_before_run, &task_disk_state)?;
                     self.memory.rollback_failed_run()?;
+                    self.auto_compact_floor = None;
                 }
                 self.sync_memory_snapshot();
                 let message = error.to_string();

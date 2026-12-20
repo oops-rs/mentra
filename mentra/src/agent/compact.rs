@@ -5,10 +5,7 @@ use crate::{
     agent::AgentEvent,
     compaction::{CompactionBounds, archive_transcript, compaction_request_from_agent},
     error::{ErrorCategory, RuntimeError},
-    memory::{
-        ProjectedToolResultHistory, estimated_request_tokens, project_tool_result_history,
-        required_tail_start_for_continuation,
-    },
+    memory::{ProjectedToolResultHistory, estimated_request_tokens, project_tool_result_history},
     runtime::RunOptions,
 };
 
@@ -66,11 +63,9 @@ impl Agent {
             return Ok(());
         }
 
-        let preserve_from = required_tail_start_for_continuation(self.history());
-
         for attempt in 1..=AUTO_COMPACT_MAX_ATTEMPTS {
             match self
-                .compact_history(preserve_from, CompactionTrigger::Auto, bounds, run_options)
+                .compact_history(CompactionTrigger::Auto, None, bounds, run_options)
                 .await
             {
                 Ok(_) => {
@@ -125,21 +120,9 @@ impl Agent {
         bounds: &CompactionBounds,
         run_options: Option<&RunOptions>,
     ) -> Result<(), RuntimeError> {
-        let preserve_from = required_tail_start_for_continuation(self.history());
-        self.compact_history(preserve_from, CompactionTrigger::Auto, bounds, run_options)
+        self.compact_history(CompactionTrigger::Auto, None, bounds, run_options)
             .await?;
         Ok(())
-    }
-
-    pub(crate) async fn compact_history(
-        &mut self,
-        preserve_from: usize,
-        trigger: CompactionTrigger,
-        bounds: &CompactionBounds,
-        run_options: Option<&RunOptions>,
-    ) -> Result<Option<CompactionDetails>, RuntimeError> {
-        self.compact_history_with_instructions(preserve_from, trigger, None, bounds, run_options)
-            .await
     }
 
     /// Compacts the transcript, telling the summarizer what the caller wants
@@ -153,9 +136,8 @@ impl Agent {
     /// them mutates the transcript: a compaction that gives up on a bound
     /// returns the error before `try_apply_compaction` is reached, so the
     /// transcript is exactly as it was.
-    pub(crate) async fn compact_history_with_instructions(
+    pub(crate) async fn compact_history(
         &mut self,
-        preserve_from: usize,
         trigger: CompactionTrigger,
         instructions: Option<&str>,
         bounds: &CompactionBounds,
@@ -164,13 +146,6 @@ impl Agent {
         if self.history().is_empty() {
             return Ok(None);
         }
-
-        // A `preserve_from` of zero used to end the attempt here. Zero means
-        // the protected tail is the whole transcript — a single turn that is
-        // itself over budget — which is precisely when compaction is most
-        // needed. The engine has a split-turn path for it, so let it decide
-        // rather than silently doing nothing.
-        debug_assert!(preserve_from <= self.history().len());
 
         let base_revision = self.memory.revision();
         // Compaction is a provider request like any other, so it goes out on
@@ -193,7 +168,7 @@ impl Agent {
             .compact(self.provider.clone(), {
                 let mut request = compaction_request_from_agent(
                     self.model(),
-                    self.transcript().clone(),
+                    self.memory.state().context_transcript(),
                     &self.config.compaction,
                     provider_request_options,
                     bounds.clone(),
@@ -219,6 +194,7 @@ impl Agent {
         )
         .await?;
         bounds.check()?;
+        let resulting_transcript_len = proposal.transcript.len();
         let replaced_items = proposal.replaced_items;
         let preserved_items = proposal.preserved_items;
         let summary = proposal.summary.clone();
@@ -277,7 +253,7 @@ impl Agent {
             .emit_hook(crate::runtime::RuntimeHookEvent::MemoryCompactionApplied {
                 agent_id: self.id().to_string(),
                 base_revision,
-                resulting_history_len: self.transcript().len(),
+                resulting_history_len: self.history().len(),
             });
 
         let details = CompactionDetails {
@@ -289,7 +265,7 @@ impl Agent {
             preserved_items,
             preserved_user_turns: proposal.preserved_user_turns,
             preserved_delegation_results: proposal.preserved_delegation_results,
-            resulting_transcript_len: self.transcript().len(),
+            resulting_transcript_len,
             extracted_facts_count: proposal.diagnostics.extracted_facts_count,
             summary_preview: proposal.diagnostics.summary_preview.clone(),
         };

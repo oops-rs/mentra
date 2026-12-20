@@ -8,6 +8,7 @@ use crate::{
 };
 
 use super::{
+    context::ContextView,
     recovery::{RecoveryOutcome, TurnState, closing_message},
     snapshot::AgentSnapshotMemoryView,
     state::{AgentMemoryState, PendingTurnState, RunMemoryState},
@@ -26,7 +27,7 @@ impl AgentMemory {
         store: Arc<dyn RuntimeStore>,
         state: AgentMemoryState,
     ) -> Self {
-        let history_cache = state.transcript.to_messages();
+        let history_cache = state.history();
         Self {
             agent_id: agent_id.into(),
             store,
@@ -69,6 +70,7 @@ impl AgentMemory {
         self.state.run = Some(RunMemoryState {
             run_id,
             baseline_transcript: self.state.transcript.clone(),
+            staged_views: Default::default(),
             assistant_committed: false,
             child_dispatch_started: false,
         });
@@ -220,6 +222,7 @@ impl AgentMemory {
         self.state.run = Some(RunMemoryState {
             run_id,
             baseline_transcript: self.state.transcript.clone(),
+            staged_views: Default::default(),
             assistant_committed: false,
             child_dispatch_started: false,
         });
@@ -229,7 +232,9 @@ impl AgentMemory {
 
     pub fn finish_run(&mut self) -> Result<(), RuntimeError> {
         self.state.pending_turn = None;
-        self.state.run = None;
+        if let Some(run) = self.state.run.take() {
+            self.state.context_views.extend(run.staged_views);
+        }
         self.state.resumable_user_message = None;
         self.state.interrupted_turn = false;
         self.persist()
@@ -250,7 +255,7 @@ impl AgentMemory {
     /// transcript ending in calls nobody answered — is repaired the same way.
     pub fn recover(&mut self) -> Result<RecoveryOutcome, RuntimeError> {
         let Some(run) = self.state.run.take() else {
-            if let TurnState::Interrupted { unresolved } = TurnState::of(&self.history_cache)
+            if let TurnState::Interrupted { unresolved } = TurnState::of(&self.state.transcript)
                 && !unresolved.is_empty()
             {
                 self.close_interrupted_turn(&unresolved);
@@ -262,7 +267,8 @@ impl AgentMemory {
         self.state.pending_turn = None;
         if run.assistant_committed {
             self.state.resumable_user_message = None;
-            match TurnState::of(&self.history_cache) {
+            self.state.context_views.extend(run.staged_views);
+            match TurnState::of(&self.state.transcript) {
                 TurnState::Finished => self.state.interrupted_turn = false,
                 TurnState::Interrupted { unresolved } => self.close_interrupted_turn(&unresolved),
             }
@@ -327,7 +333,7 @@ impl AgentMemory {
     }
 
     pub fn snapshot_view(&self) -> AgentSnapshotMemoryView {
-        AgentSnapshotMemoryView::from(&self.state)
+        AgentSnapshotMemoryView::new(&self.state, self.history_cache.len())
     }
 
     pub fn state(&self) -> &AgentMemoryState {
@@ -352,9 +358,18 @@ impl AgentMemory {
         if self.state.revision != base_revision {
             return Ok(false);
         }
-        let previous = std::mem::replace(&mut self.state.transcript, transcript);
+        let Some(anchor) = self.state.transcript.leaf().cloned() else {
+            return Ok(false);
+        };
+        let view = ContextView::capture(&self.state.transcript, transcript);
+        let previous = self.state.target_views().insert(anchor.clone(), view);
         if let Err(error) = self.persist_usage(usage) {
-            self.state.transcript = previous;
+            let views = self.state.target_views();
+            if let Some(previous) = previous {
+                views.insert(anchor, previous);
+            } else {
+                views.remove(&anchor);
+            }
             return Err(error);
         }
         self.sync_history_cache();
@@ -367,7 +382,7 @@ impl AgentMemory {
     }
 
     fn sync_history_cache(&mut self) {
-        self.history_cache = self.state.transcript.to_messages();
+        self.history_cache = self.state.history();
     }
 
     fn persist(&mut self) -> Result<(), RuntimeError> {

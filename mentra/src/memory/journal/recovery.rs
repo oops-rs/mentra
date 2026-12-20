@@ -9,7 +9,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::{ContentBlock, Message, Role};
+use crate::{AgentTranscript, ContentBlock, Message, Role};
 
 /// What the result of a call that was running when the process stopped says.
 ///
@@ -39,25 +39,31 @@ pub(crate) enum TurnState {
 }
 
 impl TurnState {
-    /// Classifies a transcript by its projected messages.
-    pub(crate) fn of(history: &[Message]) -> Self {
-        let Some(index) = history
-            .iter()
-            .rposition(|message| message.role == Role::Assistant)
-        else {
+    /// Recovery follows the actual conversation, even when a compaction
+    /// omits or synthesizes messages in the model's working context.
+    pub(crate) fn of(transcript: &AgentTranscript) -> Self {
+        let items = transcript.items();
+        let Some((index, assistant)) = items.iter().enumerate().rev().find_map(|(i, item)| {
+            let message = item.message.as_ref()?;
+            (message.role == Role::Assistant).then_some((i, message))
+        }) else {
             return Self::Interrupted {
                 unresolved: Vec::new(),
             };
         };
-        let answered: BTreeSet<&str> = history[index + 1..]
+        let mut following = items[index + 1..]
             .iter()
-            .flat_map(|message| &message.content)
+            .filter_map(|item| item.message.as_ref())
+            .peekable();
+        let last = following.peek().is_none();
+        let answered: BTreeSet<&str> = following
+            .flat_map(|m| &m.content)
             .filter_map(|block| match block {
                 ContentBlock::ToolResult { tool_use_id, .. } => Some(tool_use_id.as_str()),
                 _ => None,
             })
             .collect();
-        let unresolved: Vec<String> = history[index]
+        let unresolved: Vec<String> = assistant
             .content
             .iter()
             .filter_map(|block| match block {
@@ -67,7 +73,7 @@ impl TurnState {
                 _ => None,
             })
             .collect();
-        if unresolved.is_empty() && index + 1 == history.len() {
+        if unresolved.is_empty() && last {
             Self::Finished
         } else {
             Self::Interrupted { unresolved }

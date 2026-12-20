@@ -9,10 +9,10 @@ pub struct AgentSnapshotMemoryView {
     pub pending_tool_uses: Vec<PendingToolUseSummary>,
 }
 
-impl From<&AgentMemoryState> for AgentSnapshotMemoryView {
-    fn from(state: &AgentMemoryState) -> Self {
+impl AgentSnapshotMemoryView {
+    pub(super) fn new(state: &AgentMemoryState, history_len: usize) -> Self {
         Self {
-            history_len: state.transcript.len(),
+            history_len,
             current_text: state
                 .pending_turn
                 .as_ref()
