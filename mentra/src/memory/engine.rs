@@ -7,7 +7,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Message,
+    EntryId, Message,
     compaction::truncate_to_char_boundary,
     provider::ContentBlock,
     runtime::{RuntimeError, RuntimeHookEvent, RuntimeHooks, RuntimeStore, TaskItem},
@@ -38,8 +38,36 @@ pub struct MemoryRecord {
     pub score: Option<f64>,
 }
 
+impl MemoryRecord {
+    pub(crate) fn summary(agent_id: &str, source_revision: u64, content: String) -> Self {
+        Self {
+            record_id: format!("summary:{agent_id}:{source_revision}"),
+            agent_id: agent_id.to_string(),
+            kind: MemoryRecordKind::Summary,
+            content,
+            source_revision,
+            created_at: now_secs(),
+            metadata_json: "{}".to_string(),
+            source: Some("auto_compaction".to_string()),
+            pinned: false,
+            score: None,
+        }
+    }
+
+    pub(crate) fn at_entry(mut self, leaf: &EntryId, run_id: Option<&str>) -> Self {
+        self.metadata_json = serde_json::json!({
+            "source_entry_id": leaf,
+            "run_id": run_id,
+        })
+        .to_string();
+        self
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemoryCursor {
+    /// High-water mark for revision-ordered imports through `MemoryEngine::ingest`.
+    /// Runtime episodes have their own run IDs and do not consume this cursor.
     pub last_ingested_revision: u64,
 }
 
@@ -192,139 +220,119 @@ impl MemoryEngine {
     }
 
     pub async fn ingest(&self, request: IngestRequest) -> Result<IngestOutcome, RuntimeError> {
+        self.ingest_batch(request, None, Vec::new())
+    }
+
+    pub(crate) fn publish_run(
+        &self,
+        request: IngestRequest,
+        run_id: &str,
+        leaf: &EntryId,
+        summaries: Vec<MemoryRecord>,
+    ) -> Result<IngestOutcome, RuntimeError> {
+        self.ingest_batch(request, Some((run_id, leaf)), summaries)
+    }
+
+    fn ingest_batch(
+        &self,
+        request: IngestRequest,
+        run: Option<(&str, &EntryId)>,
+        mut records: Vec<MemoryRecord>,
+    ) -> Result<IngestOutcome, RuntimeError> {
+        let agent_id = request.agent_id.as_str();
+        let revision = request.source_revision;
+        self.with_ingest_hooks(agent_id, revision, || {
+            // Only legacy, revision-based imports share a high-water mark.
+            // The runner supplies a stable identity for this exact episode.
+            if run.is_none()
+                && self
+                    .store
+                    .load_agent_memory_cursor(agent_id)?
+                    .is_some_and(|cursor| cursor.last_ingested_revision >= revision)
+            {
+                return Ok(IngestOutcome {
+                    stored_records: 0,
+                    skipped: true,
+                });
+            }
+            let content = summarize_episode(&request.messages);
+            if !content.is_empty() {
+                let record_id = match run {
+                    Some((id, _)) => format!("episode:{agent_id}:run:{id}"),
+                    None => format!("episode:{agent_id}:{revision}"),
+                };
+                let episode = MemoryRecord {
+                    record_id,
+                    agent_id: agent_id.to_string(),
+                    kind: MemoryRecordKind::Episode,
+                    content,
+                    source_revision: revision,
+                    created_at: now_secs(),
+                    metadata_json: "{}".to_string(),
+                    source: Some("auto_ingest".to_string()),
+                    pinned: false,
+                    score: None,
+                };
+                records.push(match run {
+                    Some((id, leaf)) => episode.at_entry(leaf, Some(id)),
+                    None => episode,
+                });
+            }
+            if !records.is_empty() {
+                self.store.upsert_records(&records)?;
+            }
+            if run.is_none() {
+                self.store.save_agent_memory_cursor(
+                    agent_id,
+                    &MemoryCursor {
+                        last_ingested_revision: revision,
+                    },
+                )?;
+            }
+            Ok(IngestOutcome {
+                stored_records: records.len(),
+                skipped: false,
+            })
+        })
+    }
+
+    fn with_ingest_hooks(
+        &self,
+        agent_id: &str,
+        source_revision: u64,
+        write: impl FnOnce() -> Result<IngestOutcome, RuntimeError>,
+    ) -> Result<IngestOutcome, RuntimeError> {
         let _ = self.hooks.emit_runtime(
             self.store.as_ref(),
             &RuntimeHookEvent::MemoryIngestStarted {
-                agent_id: request.agent_id.clone(),
-                source_revision: request.source_revision,
+                agent_id: agent_id.to_owned(),
+                source_revision,
             },
         );
-
-        let cursor = match self.store.load_agent_memory_cursor(&request.agent_id) {
-            Ok(cursor) => cursor.unwrap_or_default(),
-            Err(error) => {
-                let _ = self.hooks.emit_runtime(
-                    self.store.as_ref(),
-                    &RuntimeHookEvent::MemoryIngestFinished {
-                        agent_id: request.agent_id,
-                        source_revision: request.source_revision,
-                        success: false,
-                        stored_records: 0,
-                        error: Some(error.to_string()),
-                    },
-                );
-                return Err(error);
-            }
-        };
-        if cursor.last_ingested_revision >= request.source_revision {
-            let _ = self.hooks.emit_runtime(
-                self.store.as_ref(),
-                &RuntimeHookEvent::MemoryIngestFinished {
-                    agent_id: request.agent_id,
-                    source_revision: request.source_revision,
-                    success: true,
-                    stored_records: 0,
-                    error: None,
-                },
-            );
-            return Ok(IngestOutcome {
-                stored_records: 0,
-                skipped: true,
-            });
-        }
-
-        let episode = summarize_episode(&request.messages);
-        if episode.is_empty() {
-            if let Err(error) = self.store.save_agent_memory_cursor(
-                &request.agent_id,
-                &MemoryCursor {
-                    last_ingested_revision: request.source_revision,
-                },
-            ) {
-                let _ = self.hooks.emit_runtime(
-                    self.store.as_ref(),
-                    &RuntimeHookEvent::MemoryIngestFinished {
-                        agent_id: request.agent_id,
-                        source_revision: request.source_revision,
-                        success: false,
-                        stored_records: 0,
-                        error: Some(error.to_string()),
-                    },
-                );
-                return Err(error);
-            }
-            let _ = self.hooks.emit_runtime(
-                self.store.as_ref(),
-                &RuntimeHookEvent::MemoryIngestFinished {
-                    agent_id: request.agent_id,
-                    source_revision: request.source_revision,
-                    success: true,
-                    stored_records: 0,
-                    error: None,
-                },
-            );
-            return Ok(IngestOutcome {
-                stored_records: 0,
-                skipped: false,
-            });
-        }
-
-        let record = MemoryRecord {
-            record_id: format!("episode:{}:{}", request.agent_id, request.source_revision),
-            agent_id: request.agent_id.clone(),
-            kind: MemoryRecordKind::Episode,
-            content: episode,
-            source_revision: request.source_revision,
-            created_at: now_secs(),
-            metadata_json: "{}".to_string(),
-            source: Some("auto_ingest".to_string()),
-            pinned: false,
-            score: None,
-        };
-        if let Err(error) = self.store.upsert_records(&[record]) {
-            let _ = self.hooks.emit_runtime(
-                self.store.as_ref(),
-                &RuntimeHookEvent::MemoryIngestFinished {
-                    agent_id: request.agent_id,
-                    source_revision: request.source_revision,
-                    success: false,
-                    stored_records: 0,
-                    error: Some(error.to_string()),
-                },
-            );
-            return Err(error);
-        }
-        if let Err(error) = self.store.save_agent_memory_cursor(
-            &request.agent_id,
-            &MemoryCursor {
-                last_ingested_revision: request.source_revision,
-            },
-        ) {
-            let _ = self.hooks.emit_runtime(
-                self.store.as_ref(),
-                &RuntimeHookEvent::MemoryIngestFinished {
-                    agent_id: request.agent_id,
-                    source_revision: request.source_revision,
-                    success: false,
-                    stored_records: 0,
-                    error: Some(error.to_string()),
-                },
-            );
-            return Err(error);
-        }
+        let result = write();
         let _ = self.hooks.emit_runtime(
             self.store.as_ref(),
             &RuntimeHookEvent::MemoryIngestFinished {
-                agent_id: request.agent_id,
-                source_revision: request.source_revision,
-                success: true,
-                stored_records: 1,
-                error: None,
+                agent_id: agent_id.to_owned(),
+                source_revision,
+                success: result.is_ok(),
+                stored_records: result.as_ref().map_or(0, |outcome| outcome.stored_records),
+                error: result.as_ref().err().map(ToString::to_string),
             },
         );
-        Ok(IngestOutcome {
-            stored_records: 1,
-            skipped: false,
+        result
+    }
+
+    pub(crate) fn publish_summary(
+        &self,
+        record: MemoryRecord,
+    ) -> Result<IngestOutcome, RuntimeError> {
+        self.with_ingest_hooks(&record.agent_id, record.source_revision, || {
+            self.store.upsert_records(std::slice::from_ref(&record))?;
+            Ok(IngestOutcome {
+                stored_records: 1,
+                skipped: false,
+            })
         })
     }
 
@@ -334,19 +342,11 @@ impl MemoryEngine {
         source_revision: u64,
         summary: &str,
     ) -> Result<(), RuntimeError> {
-        let record = MemoryRecord {
-            record_id: format!("summary:{agent_id}:{source_revision}"),
-            agent_id: agent_id.to_string(),
-            kind: MemoryRecordKind::Summary,
-            content: summary.to_string(),
+        self.store.upsert_records(&[MemoryRecord::summary(
+            agent_id,
             source_revision,
-            created_at: now_secs(),
-            metadata_json: "{}".to_string(),
-            source: Some("auto_compaction".to_string()),
-            pinned: false,
-            score: None,
-        };
-        self.store.upsert_records(&[record])
+            summary.to_owned(),
+        )])
     }
 
     pub fn pin(
@@ -576,3 +576,6 @@ fn build_why_retrieved(query: &str, record: &MemoryRecord) -> Option<String> {
 fn is_false(value: &bool) -> bool {
     !*value
 }
+
+#[cfg(test)]
+mod tests;

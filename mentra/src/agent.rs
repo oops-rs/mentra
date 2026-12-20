@@ -105,7 +105,7 @@ pub struct Agent {
     inflight_follow_up: Vec<Vec<ContentBlock>>,
     teammate_identity: Option<TeammateIdentity>,
     idle_requested: bool,
-    current_run_id: Option<String>,
+    current_run: Option<ActiveRun>,
     /// Full texts of results this agent received paged, keyed by
     /// `tool_use_id` — the backing store for `read_tool_result`. Empty and
     /// unused unless `config.tool_result_paging` is set.
@@ -123,6 +123,13 @@ pub struct Agent {
     /// anyway would summarize away the steps the current turn just took.
     /// Not persisted: a resumed agent pays at most one extra compaction.
     auto_compact_floor: Option<usize>,
+}
+
+/// Search records become visible only when this run finishes. The working
+/// views themselves are journaled independently for interruption recovery.
+struct ActiveRun {
+    id: String,
+    summaries: Vec<crate::memory::MemoryRecord>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -311,7 +318,7 @@ impl Agent {
             inflight_follow_up: Vec::new(),
             teammate_identity,
             idle_requested: false,
-            current_run_id: None,
+            current_run: None,
             paged_tool_results: Default::default(),
             _tool_result_reader: None,
             agent_tools: Vec::new(),
@@ -410,7 +417,7 @@ impl Agent {
             inflight_follow_up: Vec::new(),
             teammate_identity: state.record.teammate_identity,
             idle_requested: state.record.idle_requested,
-            current_run_id: None,
+            current_run: None,
             paged_tool_results: Default::default(),
             _tool_result_reader: None,
             agent_tools: Vec::new(),

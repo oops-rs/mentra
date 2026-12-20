@@ -197,7 +197,7 @@ impl Agent {
         let resulting_transcript_len = proposal.transcript.len();
         let replaced_items = proposal.replaced_items;
         let preserved_items = proposal.preserved_items;
-        let summary = proposal.summary.clone();
+        let summary = proposal.summary;
         let provider_usage = proposal.provider_usage;
         self.runtime
             .emit_hook(crate::runtime::RuntimeHookEvent::MemoryCompactionProposed {
@@ -223,29 +223,20 @@ impl Agent {
                     });
             return Ok(None);
         }
-        // The compaction is applied and persisted at this point; the summary
-        // record is a memory-search artifact layered on top, not part of the
-        // transcript the model continues from. A store that cannot take it —
-        // the file store refuses long-term memory outright — must not undo a
-        // recovery that already happened: propagating this error used to fail
-        // a context-overflow recovery outright, and on the swallowing (auto)
-        // path it skipped the snapshot sync, the applied hook, and the
-        // ContextCompacted event for a compaction that was in effect. Degrade
-        // instead: report through the memory hook channel and carry on.
-        if let Err(error) = self.runtime.memory_engine().store_compaction_summary(
+        // A run may still roll back. Only a standalone compaction is
+        // committed for search at this point. A store without search support
+        // must never turn a successful compaction into a failed turn.
+        let leaf = self.leaf().expect("applied compaction has a source leaf");
+        let record = crate::memory::MemoryRecord::summary(
             self.id(),
             self.memory.revision(),
-            &summary.render_for_handoff(),
-        ) {
-            let _ =
-                self.runtime
-                    .emit_hook(crate::runtime::RuntimeHookEvent::MemoryIngestFinished {
-                        agent_id: self.id().to_string(),
-                        source_revision: self.memory.revision(),
-                        success: false,
-                        stored_records: 0,
-                        error: Some(error.to_string()),
-                    });
+            summary.render_for_handoff(),
+        )
+        .at_entry(leaf, self.current_run.as_ref().map(|run| run.id.as_str()));
+        if let Some(run) = &mut self.current_run {
+            run.summaries.push(record);
+        } else {
+            let _ = self.runtime.memory_engine().publish_summary(record);
         }
         self.sync_memory_snapshot();
         let _ = self

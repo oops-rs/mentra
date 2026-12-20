@@ -8,9 +8,7 @@ use crate::{ContentBlock, session::event::SessionEvent, test::MockRuntime};
 
 /// Waits until the stream yields a `MemoryUpdated`, skipping everything else.
 ///
-/// Ingest is scheduled on a detached task after a run finishes, so the event
-/// arrives asynchronously; the timeout turns a wiring regression into a fast
-/// failure instead of a hung test.
+/// The timeout turns a missing event into a test failure.
 async fn wait_for_memory_updated(rx: &mut crate::session::SessionEventReceiver) -> (String, usize) {
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {

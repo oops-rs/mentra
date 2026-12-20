@@ -165,7 +165,6 @@ async fn manual_compaction_preserves_forks_and_rehydrates_the_selected_context()
 #[tokio::test]
 async fn an_auto_compacted_episode_has_exactly_the_same_input_and_answer_as_an_uncompacted_one() {
     use crate::memory::{MemoryRecordKind, MemoryStore};
-    use std::time::Duration;
 
     for prior in [2, 3] {
         for compact in [false, true] {
@@ -195,20 +194,33 @@ async fn an_auto_compacted_episode_has_exactly_the_same_input_and_answer_as_an_u
                 mock.recorded_requests().await.len(),
                 prior + 1 + usize::from(compact)
             );
-            let record = tokio::time::timeout(Duration::from_secs(2), async {
-                loop {
-                    if let Some(record) = store
-                        .search_records(agent.id(), "currentAnswer", 1)
-                        .unwrap()
-                        .pop()
-                    {
-                        break record;
-                    }
-                    tokio::task::yield_now().await;
-                }
-            })
-            .await
-            .unwrap();
+            let mut records = store
+                .search_records(agent.id(), "currentAnswer", 10)
+                .unwrap();
+            assert_eq!(records.len(), 1);
+            let record = records.pop().unwrap();
+            let source: serde_json::Value = serde_json::from_str(&record.metadata_json).unwrap();
+            assert_eq!(source["source_entry_id"], serde_json::json!(agent.leaf()));
+            assert!(source["run_id"].is_string());
+            let earlier = store.search_records(agent.id(), "previous", 10).unwrap();
+            assert_eq!(
+                earlier
+                    .iter()
+                    .filter(|r| r.kind == MemoryRecordKind::Episode)
+                    .count(),
+                prior
+            );
+            let summaries = store.search_records(agent.id(), "summary", 10).unwrap();
+            assert_eq!(summaries.len(), usize::from(compact));
+            if let Some(summary) = summaries.first() {
+                let provenance: serde_json::Value =
+                    serde_json::from_str(&summary.metadata_json).unwrap();
+                assert_eq!(provenance["run_id"], source["run_id"]);
+                assert_eq!(
+                    provenance["source_entry_id"],
+                    serde_json::json!(agent.transcript().items()[2 * prior].id)
+                );
+            }
             assert_eq!(record.kind, MemoryRecordKind::Episode);
             assert_eq!(
                 record.content,
@@ -216,4 +228,61 @@ async fn an_auto_compacted_episode_has_exactly_the_same_input_and_answer_as_an_u
             );
         }
     }
+}
+
+#[tokio::test]
+async fn rolled_back_summaries_are_never_published_or_recalled() {
+    use crate::{
+        ProviderError,
+        memory::MemoryStore,
+        test::MockToolCall,
+        tool::{ToolSpec, tool_fn},
+    };
+    use serde_json::{Value, json};
+
+    let store = VolatileRuntimeStore::new();
+    let mock = MockRuntime::builder()
+        .with_store(store.clone())
+        .tool_calls([MockToolCall::new("measure", json!({}))])
+        .text("pinetree AmberMarker")
+        .failure(ProviderError::InvalidResponse("after measure".into()))
+        .text("a new answer")
+        .build()
+        .unwrap();
+    mock.runtime().register_tool(tool_fn(
+        ToolSpec::builder("measure")
+            .description("mock tool")
+            .input_schema(json!({"type":"object","properties":{}}))
+            .build(),
+        |_, _: Value| async { Ok("x".repeat(4000)) },
+    ));
+    let mut cfg = config();
+    cfg.memory.auto_recall_enabled = true;
+    cfg.compaction.auto_compact_threshold_tokens = Some(300);
+    cfg.compaction.auto_compact_threshold_percent = None;
+    let mut agent = mock
+        .runtime()
+        .spawn_with_config("agent", mock.model(), cfg)
+        .unwrap();
+    let error = agent.send(input("pinetree AmberMarker")).await.unwrap_err();
+    assert!(error.to_string().contains("after measure"));
+    assert!(agent.history().is_empty());
+    assert!(agent.transcript().is_empty());
+    let records = store.search_records(agent.id(), "AmberMarker", 10).unwrap();
+    assert!(
+        records.is_empty(),
+        "a rolled back run left {} search records",
+        records.len()
+    );
+    agent.send(input("pinetree")).await.unwrap();
+    let requests = mock.recorded_requests().await;
+    assert_eq!(requests.len(), 4);
+    assert!(contains(&requests[2].messages, "AmberMarker"));
+    assert!(!contains(&requests[3].messages, "AmberMarker"));
+    assert!(
+        store
+            .search_records(agent.id(), "AmberMarker", 10)
+            .unwrap()
+            .is_empty()
+    );
 }

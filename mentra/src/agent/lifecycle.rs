@@ -143,20 +143,28 @@ impl Agent {
                     self.persist_agent_record()?;
                     self.finish_run_checkpoint()
                 })();
-                if let Err(error) = finalization {
-                    return Err(self.handle_finalization_error(error));
-                }
+                let run = match finalization {
+                    Ok(run) => run,
+                    Err(error) => return Err(self.handle_finalization_error(error)),
+                };
 
                 self.clear_inflight_steering();
                 self.clear_inflight_team_messages();
                 self.clear_inflight_background_notifications();
-                self.runtime
-                    .memory_engine()
-                    .schedule_ingest(crate::memory::IngestRequest {
-                        agent_id: self.id().to_string(),
-                        source_revision: self.memory.revision(),
-                        messages: run_delta,
-                    });
+                // One ordered batch per successful run. A detached writer
+                // could otherwise advance the cursor past an earlier episode.
+                if let Some(leaf) = self.leaf() {
+                    let _ = self.runtime.memory_engine().publish_run(
+                        crate::memory::IngestRequest {
+                            agent_id: self.id().to_string(),
+                            source_revision: self.memory.revision(),
+                            messages: run_delta,
+                        },
+                        &run.id,
+                        leaf,
+                        run.summaries,
+                    );
+                }
                 self.emit_event(AgentEvent::RunFinished);
                 final_message.ok_or(RuntimeError::EmptyAssistantResponse)
             }

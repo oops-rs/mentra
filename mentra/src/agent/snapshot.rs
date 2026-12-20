@@ -4,7 +4,7 @@ use crate::{
     runtime::{PersistedAgentRecord, RunOptions},
 };
 
-use super::{Agent, AgentEventTapGuard, AgentStatus};
+use super::{ActiveRun, Agent, AgentEventTapGuard, AgentStatus};
 
 impl Agent {
     pub(crate) fn emit_event(&self, event: AgentEvent) {
@@ -101,7 +101,10 @@ impl Agent {
 
     pub(crate) fn start_run_checkpoint(&mut self) -> Result<String, crate::runtime::RuntimeError> {
         let run_id = self.runtime.store().start_run(&self.id)?;
-        self.current_run_id = Some(run_id.clone());
+        self.current_run = Some(ActiveRun {
+            id: run_id.clone(),
+            summaries: Vec::new(),
+        });
         Ok(run_id)
     }
 
@@ -110,29 +113,35 @@ impl Agent {
         state: &str,
         error: Option<&str>,
     ) -> Result<(), crate::runtime::RuntimeError> {
-        if let Some(run_id) = &self.current_run_id {
+        if let Some(run) = &self.current_run {
             self.runtime
                 .store()
-                .update_run_state(run_id, state, error)?;
+                .update_run_state(&run.id, state, error)?;
         }
         Ok(())
     }
 
-    pub(crate) fn finish_run_checkpoint(&mut self) -> Result<(), crate::runtime::RuntimeError> {
-        if let Some(run_id) = self.current_run_id.as_deref() {
-            self.runtime.store().finish_run(run_id)?;
-            self.current_run_id = None;
+    pub(super) fn finish_run_checkpoint(
+        &mut self,
+    ) -> Result<ActiveRun, crate::runtime::RuntimeError> {
+        let run = self
+            .current_run
+            .take()
+            .ok_or_else(|| crate::runtime::RuntimeError::Store("no run to finish".into()))?;
+        if let Err(error) = self.runtime.store().finish_run(&run.id) {
+            self.current_run = Some(run);
+            return Err(error);
         }
-        Ok(())
+        Ok(run)
     }
 
     pub(crate) fn fail_run_checkpoint(
         &mut self,
         error: &str,
     ) -> Result<(), crate::runtime::RuntimeError> {
-        if let Some(run_id) = self.current_run_id.as_deref() {
-            self.runtime.store().fail_run(run_id, error)?;
-            self.current_run_id = None;
+        if let Some(run) = &self.current_run {
+            self.runtime.store().fail_run(&run.id, error)?;
+            self.current_run = None;
         }
         Ok(())
     }
