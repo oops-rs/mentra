@@ -64,8 +64,8 @@ pub enum BranchError {
 
 /// An agent's conversation, as a tree of entries with one active path.
 ///
-/// [`items`](Self::items) is that active path, root to leaf — the messages
-/// the model actually sees, and the only view most code needs. Entries left
+/// [`items`](Self::items) is the source path from root to leaf, including
+/// journal-only entries. The model sees a projection of this path. Entries left
 /// behind by [`branch_from`](Self::branch_from) move to
 /// [`archived`](Self::archived) rather than being deleted, so a branch is a
 /// move of the leaf pointer rather than a copy of history — and moving it back
@@ -85,21 +85,23 @@ pub struct AgentTranscript {
 /// Deserialization shape, so transcripts written before entries had ids load
 /// unchanged and get their parent links filled in on the way through.
 #[derive(Deserialize)]
-struct AgentTranscriptWire {
-    #[serde(default)]
-    items: Vec<TranscriptItem>,
-    #[serde(default)]
-    archive: Vec<TranscriptItem>,
+#[serde(untagged)]
+enum AgentTranscriptWire {
+    Tree {
+        #[serde(default)]
+        items: Vec<TranscriptItem>,
+        #[serde(default)]
+        archive: Vec<TranscriptItem>,
+    },
+    Messages(Vec<Message>),
 }
 
 impl From<AgentTranscriptWire> for AgentTranscript {
     fn from(wire: AgentTranscriptWire) -> Self {
-        let mut transcript = Self {
-            items: wire.items,
-            archive: wire.archive,
-        };
-        transcript.link_active_path();
-        transcript
+        match wire {
+            AgentTranscriptWire::Tree { items, archive } => Self::from_parts(items, archive),
+            AgentTranscriptWire::Messages(messages) => Self::from_messages(messages),
+        }
     }
 }
 
@@ -291,6 +293,23 @@ impl AgentTranscript {
     /// cannot leave an uncommitted entry in the archive.
     pub(crate) fn discard_uncommitted_leaf(&mut self) {
         self.items.pop();
+    }
+
+    /// During a run the source path is append-only. A failed run discards
+    /// its uncommitted suffix, leaving the pre-existing archive untouched.
+    pub(crate) fn discard_after(&mut self, through: Option<&EntryId>) -> Result<(), BranchError> {
+        let start = self.suffix_start(through)?;
+        self.items.truncate(start);
+        Ok(())
+    }
+
+    pub(crate) fn suffix_start(&self, through: Option<&EntryId>) -> Result<usize, BranchError> {
+        let Some(id) = through else { return Ok(0) };
+        self.items
+            .iter()
+            .rposition(|item| &item.id == id)
+            .map(|position| position + 1)
+            .ok_or_else(|| BranchError::UnknownEntry(id.clone()))
     }
 
     pub fn to_messages(&self) -> Vec<Message> {

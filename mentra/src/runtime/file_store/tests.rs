@@ -10,7 +10,7 @@ use crate::{
     ContentBlock, Message,
     agent::{AgentConfig, AgentStatus},
     memory::MemoryStore,
-    memory::journal::{AgentMemoryState, RunMemoryState},
+    memory::journal::{AgentMemoryState, RunBaseline, RunMemoryState},
     provider::ProviderId,
     runtime::{
         AgentStore, LeaseStore, PermissionRuleContext, PermissionRuleStore, RunStore, RuntimeError,
@@ -155,7 +155,7 @@ fn a_branched_transcript_round_trips_with_its_archive_and_leaf() {
 }
 
 #[test]
-fn a_run_baseline_round_trips_and_rolls_back_identically() {
+fn a_legacy_run_baseline_round_trips_and_rolls_back_identically() {
     let store = FileRuntimeStore::new(temp_root("baseline"));
     let record = agent_record("agent-1");
 
@@ -166,7 +166,7 @@ fn a_run_baseline_round_trips_and_rolls_back_identically() {
         transcript,
         run: Some(RunMemoryState {
             run_id: "run-1".to_string(),
-            baseline_transcript: baseline.clone(),
+            baseline: RunBaseline::Snapshot(baseline.clone()),
             assistant_committed: false,
             child_dispatch_started: false,
             staged_views: Default::default(),
@@ -182,14 +182,11 @@ fn a_run_baseline_round_trips_and_rolls_back_identically() {
         .expect("agent present");
 
     assert_eq!(state_value(&loaded.memory), state_value(&memory));
+    let RunBaseline::Snapshot(stored) = loaded.memory.run.unwrap().baseline else {
+        panic!("legacy snapshot missing")
+    };
     assert_eq!(
-        loaded
-            .memory
-            .run
-            .as_ref()
-            .expect("run state survives")
-            .baseline_transcript,
-        baseline,
+        stored, baseline,
         "an interrupted run recovered from disk rolls back to the same baseline"
     );
 }

@@ -1,3 +1,5 @@
+mod baseline;
+
 use std::{collections::BTreeMap, sync::Arc};
 
 use serde_json::json;

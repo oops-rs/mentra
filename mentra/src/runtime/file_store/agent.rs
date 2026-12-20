@@ -9,7 +9,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Message,
-    memory::journal::{AgentMemoryState, ContextViews, PendingTurnState, RunMemoryState},
+    memory::journal::{
+        AgentMemoryState, ContextViews, PendingTurnState, RunBaseline, RunMemoryState,
+    },
     session::PermissionRuleScope,
     transcript::{AgentTranscript, EntryId, TranscriptItem},
 };
@@ -77,7 +79,7 @@ struct RunFile {
     assistant_committed: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     child_dispatch_started: bool,
-    baseline: TranscriptShape,
+    baseline: RunBaseline<TranscriptShape>,
     #[serde(default, skip_serializing_if = "ContextViews::is_empty")]
     staged_views: ContextViews,
 }
@@ -421,10 +423,12 @@ fn finish_load(
     })
 }
 
-/// Every transcript entry a memory snapshot references: the live tree and,
-/// during a run, the baseline it would roll back to.
+/// Only a legacy run can reference entries outside the current tree.
 fn entries_of(memory: &AgentMemoryState) -> impl Iterator<Item = &TranscriptItem> {
-    let baseline = memory.run.as_ref().map(|run| &run.baseline_transcript);
+    let baseline = memory.run.as_ref().and_then(|run| match &run.baseline {
+        RunBaseline::Leaf(_) => None,
+        RunBaseline::Snapshot(tree) => Some(tree),
+    });
     memory
         .transcript
         .items()
@@ -450,7 +454,10 @@ fn decompose_memory(memory: &AgentMemoryState) -> StateFile {
             run_id: run.run_id.clone(),
             assistant_committed: run.assistant_committed,
             child_dispatch_started: run.child_dispatch_started,
-            baseline: shape_of(&run.baseline_transcript),
+            baseline: match &run.baseline {
+                RunBaseline::Leaf(id) => RunBaseline::Leaf(id.clone()),
+                RunBaseline::Snapshot(tree) => RunBaseline::Snapshot(shape_of(tree)),
+            },
             staged_views: run.staged_views.clone(),
         }),
         interrupted_turn: memory.interrupted_turn,
@@ -473,7 +480,12 @@ fn compose_memory(
             .map(|run| {
                 Ok::<_, RuntimeError>(RunMemoryState {
                     run_id: run.run_id,
-                    baseline_transcript: transcript_from(&run.baseline, entries)?,
+                    baseline: match run.baseline {
+                        RunBaseline::Leaf(id) => RunBaseline::Leaf(id),
+                        RunBaseline::Snapshot(shape) => {
+                            RunBaseline::Snapshot(transcript_from(&shape, entries)?)
+                        }
+                    },
                     staged_views: run.staged_views,
                     assistant_committed: run.assistant_committed,
                     child_dispatch_started: run.child_dispatch_started,

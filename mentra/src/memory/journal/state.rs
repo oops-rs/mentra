@@ -2,11 +2,11 @@ use serde::{Deserialize, Serialize};
 
 use super::ContextViews;
 
-use crate::{Message, agent::PendingToolUseSummary, transcript::AgentTranscript};
+use crate::{EntryId, Message, agent::PendingToolUseSummary, transcript::AgentTranscript};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AgentMemoryState {
-    #[serde(default, deserialize_with = "deserialize_transcript")]
+    #[serde(default)]
     pub transcript: AgentTranscript,
     #[serde(default, skip_serializing_if = "ContextViews::is_empty")]
     pub(crate) context_views: ContextViews,
@@ -39,8 +39,8 @@ pub struct PendingTurnState {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RunMemoryState {
     pub run_id: String,
-    #[serde(default, deserialize_with = "deserialize_transcript")]
-    pub baseline_transcript: AgentTranscript,
+    #[serde(default, rename = "baseline_transcript")]
+    pub(crate) baseline: RunBaseline<AgentTranscript>,
     #[serde(default, skip_serializing_if = "ContextViews::is_empty")]
     pub(crate) staged_views: ContextViews,
     pub assistant_committed: bool,
@@ -48,19 +48,31 @@ pub struct RunMemoryState {
     pub child_dispatch_started: bool,
 }
 
-fn deserialize_transcript<'de, D>(deserializer: D) -> Result<AgentTranscript, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum TranscriptRepr {
-        Transcript(AgentTranscript),
-        Legacy(Vec<Message>),
-    }
+/// New runs store the previous leaf (null for the empty path). Before
+/// compaction was non-destructive, rollback needed a separate tree. Keep
+/// reading it, since a legacy snapshot can contain entries that no longer
+/// exist in the live path. File stores encode that tree by reference.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum RunBaseline<T> {
+    Leaf(Option<EntryId>),
+    Snapshot(T),
+}
 
-    Ok(match TranscriptRepr::deserialize(deserializer)? {
-        TranscriptRepr::Transcript(transcript) => transcript,
-        TranscriptRepr::Legacy(messages) => AgentTranscript::from_messages(messages),
-    })
+impl<T> Default for RunBaseline<T> {
+    fn default() -> Self {
+        Self::Leaf(None)
+    }
+}
+
+impl RunMemoryState {
+    pub(super) fn open(run_id: String, source: &AgentTranscript) -> Self {
+        Self {
+            run_id,
+            baseline: RunBaseline::Leaf(source.leaf().cloned()),
+            staged_views: Default::default(),
+            assistant_committed: false,
+            child_dispatch_started: false,
+        }
+    }
 }

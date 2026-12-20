@@ -161,3 +161,59 @@ async fn manual_compaction_preserves_forks_and_rehydrates_the_selected_context()
         check_views(|| crate::HybridRuntimeStore::new(root.0.join("hybrid.sqlite"))).await;
     }
 }
+
+#[tokio::test]
+async fn an_auto_compacted_episode_has_exactly_the_same_input_and_answer_as_an_uncompacted_one() {
+    use crate::memory::{MemoryRecordKind, MemoryStore};
+    use std::time::Duration;
+
+    for prior in [2, 3] {
+        for compact in [false, true] {
+            let store = VolatileRuntimeStore::new();
+            let mut builder = MockRuntime::builder().with_store(store.clone());
+            for _ in 0..prior {
+                builder = builder.text("previous answer");
+            }
+            let mut cfg = config();
+            cfg.compaction.auto_compact_threshold_percent = None;
+            if compact {
+                cfg.compaction.auto_compact_threshold_tokens = Some(2000);
+                builder = builder.text("summary");
+            }
+            let mock = builder.text("currentAnswer").build().unwrap();
+            let mut agent = mock
+                .runtime()
+                .spawn_with_config("agent", mock.model(), cfg)
+                .unwrap();
+            for _ in 0..prior {
+                agent.send(input("previous question")).await.unwrap();
+            }
+            let question = format!("currentQuestion {}", "x".repeat(12000));
+            let answer = agent.send(input(&question)).await.unwrap();
+            assert_eq!(answer.text(), "currentAnswer");
+            assert_eq!(
+                mock.recorded_requests().await.len(),
+                prior + 1 + usize::from(compact)
+            );
+            let record = tokio::time::timeout(Duration::from_secs(2), async {
+                loop {
+                    if let Some(record) = store
+                        .search_records(agent.id(), "currentAnswer", 1)
+                        .unwrap()
+                        .pop()
+                    {
+                        break record;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            assert_eq!(record.kind, MemoryRecordKind::Episode);
+            assert_eq!(
+                record.content,
+                format!("user: {question}\nassistant: currentAnswer")
+            );
+        }
+    }
+}

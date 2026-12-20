@@ -11,7 +11,7 @@ use super::{
     context::ContextView,
     recovery::{RecoveryOutcome, TurnState, closing_message},
     snapshot::AgentSnapshotMemoryView,
-    state::{AgentMemoryState, PendingTurnState, RunMemoryState},
+    state::{AgentMemoryState, PendingTurnState, RunBaseline, RunMemoryState},
 };
 
 pub(crate) struct AgentMemory {
@@ -67,13 +67,7 @@ impl AgentMemory {
     }
 
     fn open_run(&mut self, run_id: String, item: TranscriptItem) -> Result<(), RuntimeError> {
-        self.state.run = Some(RunMemoryState {
-            run_id,
-            baseline_transcript: self.state.transcript.clone(),
-            staged_views: Default::default(),
-            assistant_committed: false,
-            child_dispatch_started: false,
-        });
+        self.state.run = Some(RunMemoryState::open(run_id, &self.state.transcript));
         self.state.pending_turn = None;
         self.state.resumable_user_message = item.message.clone();
         self.push_transcript_item(item);
@@ -202,11 +196,24 @@ impl AgentMemory {
         Ok(())
     }
 
-    pub fn rollback_failed_run(&mut self) -> Result<(), RuntimeError> {
-        if let Some(run) = self.state.run.take() {
-            self.state.transcript = run.baseline_transcript;
+    fn restore_baseline(&mut self, run: RunMemoryState) -> Result<(), RuntimeError> {
+        match run.baseline {
+            RunBaseline::Leaf(ref id) => {
+                if let Err(error) = self.state.transcript.discard_after(id.as_ref()) {
+                    self.state.run = Some(run);
+                    return Err(RuntimeError::Branch(error));
+                }
+            }
+            RunBaseline::Snapshot(snapshot) => self.state.transcript = snapshot,
         }
         self.sync_history_cache();
+        Ok(())
+    }
+
+    pub fn rollback_failed_run(&mut self) -> Result<(), RuntimeError> {
+        if let Some(run) = self.state.run.take() {
+            self.restore_baseline(run)?;
+        }
         self.state.pending_turn = None;
         self.persist()
     }
@@ -219,13 +226,7 @@ impl AgentMemory {
     /// that fails, or crashes before the model commits anything, rolls back
     /// to exactly the turn it set out to continue.
     pub fn begin_continuation(&mut self, run_id: String) -> Result<(), RuntimeError> {
-        self.state.run = Some(RunMemoryState {
-            run_id,
-            baseline_transcript: self.state.transcript.clone(),
-            staged_views: Default::default(),
-            assistant_committed: false,
-            child_dispatch_started: false,
-        });
+        self.state.run = Some(RunMemoryState::open(run_id, &self.state.transcript));
         self.state.pending_turn = None;
         self.persist()
     }
@@ -264,7 +265,7 @@ impl AgentMemory {
             return Ok(RecoveryOutcome::default());
         };
 
-        self.state.pending_turn = None;
+        let interrupted_run_id = run.run_id.clone();
         if run.assistant_committed {
             self.state.resumable_user_message = None;
             self.state.context_views.extend(run.staged_views);
@@ -273,14 +274,14 @@ impl AgentMemory {
                 TurnState::Interrupted { unresolved } => self.close_interrupted_turn(&unresolved),
             }
         } else {
-            self.state.transcript = run.baseline_transcript;
-            self.sync_history_cache();
+            self.restore_baseline(run)?;
         }
 
+        self.state.pending_turn = None;
         self.persist()?;
         Ok(RecoveryOutcome {
             interrupted: true,
-            interrupted_run_id: Some(run.run_id),
+            interrupted_run_id: Some(interrupted_run_id),
         })
     }
 
@@ -342,10 +343,11 @@ impl AgentMemory {
 
     pub fn current_run_delta(&self) -> Option<Vec<Message>> {
         let run = self.state.run.as_ref()?;
-        let start = run.baseline_transcript.len();
-        if start >= self.state.transcript.len() {
-            return Some(self.history_cache.clone());
-        }
+        let previous = match &run.baseline {
+            RunBaseline::Leaf(id) => id.as_ref(),
+            RunBaseline::Snapshot(snapshot) => snapshot.leaf(),
+        };
+        let start = self.state.transcript.suffix_start(previous).ok()?;
         Some(self.state.transcript.projected_messages_from(start))
     }
 

@@ -4,7 +4,7 @@ use serde_json::json;
 
 use crate::{
     ContentBlock, Message,
-    memory::journal::RunMemoryState,
+    memory::journal::{RunBaseline, RunMemoryState},
     runtime::{AgentStore, RunOptions, VolatileRuntimeStore},
     session::{SessionEvent, SessionStatus},
     test::MockRuntime,
@@ -14,7 +14,7 @@ use crate::{
 /// would have: a run open, and an assistant message whose call has no result.
 fn crash_mid_tool_round(store: &VolatileRuntimeStore, agent_id: &str) {
     let mut memory = store.load_agent(agent_id).unwrap().unwrap().memory;
-    let baseline = memory.transcript.clone();
+    let baseline = RunBaseline::Leaf(memory.transcript.leaf().cloned());
     for message in [
         Message::user(ContentBlock::text("write the file")),
         Message::assistant(ContentBlock::ToolUse {
@@ -29,7 +29,7 @@ fn crash_mid_tool_round(store: &VolatileRuntimeStore, agent_id: &str) {
     }
     memory.run = Some(RunMemoryState {
         run_id: "run-crashed".to_string(),
-        baseline_transcript: baseline,
+        baseline,
         assistant_committed: true,
         child_dispatch_started: false,
         staged_views: Default::default(),
