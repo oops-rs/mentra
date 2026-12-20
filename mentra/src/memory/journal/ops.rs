@@ -8,7 +8,7 @@ use crate::{
 };
 
 use super::{
-    context::ContextView,
+    context::{ContextView, WorkingHistory},
     recovery::{RecoveryOutcome, TurnState, closing_message},
     snapshot::AgentSnapshotMemoryView,
     state::{AgentMemoryState, PendingTurnState, RunBaseline, RunMemoryState},
@@ -18,7 +18,7 @@ pub(crate) struct AgentMemory {
     agent_id: String,
     store: Arc<dyn RuntimeStore>,
     state: AgentMemoryState,
-    history_cache: Vec<Message>,
+    history_cache: WorkingHistory,
 }
 
 impl AgentMemory {
@@ -157,7 +157,7 @@ impl AgentMemory {
             self.state.pending_turn = pending;
             if append {
                 self.state.transcript.discard_uncommitted_leaf();
-                self.history_cache.pop();
+                self.sync_history_cache();
                 if let Some(run) = &mut self.state.run {
                     run.assistant_committed = was_committed;
                 }
@@ -318,7 +318,7 @@ impl AgentMemory {
     }
 
     pub fn history(&self) -> &[Message] {
-        &self.history_cache
+        &self.history_cache.messages
     }
 
     pub fn revision(&self) -> u64 {
@@ -326,7 +326,12 @@ impl AgentMemory {
     }
 
     pub fn last_message(&self) -> Option<&Message> {
-        self.history_cache.last()
+        self.state
+            .transcript
+            .items()
+            .iter()
+            .rev()
+            .find_map(|item| item.message.as_ref())
     }
 
     pub fn resumable_user_message(&self) -> Option<&Message> {
@@ -334,7 +339,7 @@ impl AgentMemory {
     }
 
     pub fn snapshot_view(&self) -> AgentSnapshotMemoryView {
-        AgentSnapshotMemoryView::new(&self.state, self.history_cache.len())
+        AgentSnapshotMemoryView::new(&self.state, self.history().len())
     }
 
     pub fn state(&self) -> &AgentMemoryState {
@@ -379,7 +384,7 @@ impl AgentMemory {
     }
 
     fn push_transcript_item(&mut self, item: TranscriptItem) {
-        self.history_cache.extend(item.project_message());
+        self.history_cache.push(&item);
         self.state.transcript.push(item);
     }
 

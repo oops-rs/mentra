@@ -693,45 +693,29 @@ fn select_recent_delegation_results(
 }
 
 fn required_tail_start_for_continuation(items: &[TranscriptItem]) -> usize {
-    // Child tool events are journaled without messages. Use the same
-    // visibility rule as provider projection, but keep the journal entries
-    // inside the resulting transcript slice.
+    // A delegation may put messages between an assistant call and the batch
+    // result. Compaction can also run as a sibling tool before that result
+    // exists. Neither case can safely drop the assistant.
     let mut visible = items
         .iter()
         .enumerate()
         .rev()
-        .filter_map(|(index, item)| Some((index, &item.kind, item.message.as_ref()?)));
-    let Some((last_index, last_kind, result)) = visible.next() else {
+        .filter(|(_, item)| item.message.is_some());
+    let Some((last_index, last)) = visible.next() else {
         return items.len().saturating_sub(1);
     };
-    let TranscriptKind::ToolExchange { tool_use_id, .. } = last_kind else {
-        return last_index;
-    };
-    let Some((assistant_index, TranscriptKind::AssistantTurn, assistant)) = visible.next() else {
-        return last_index;
-    };
-
-    let matches_call = |result_id: &str| {
-        assistant
-            .content
-            .iter()
-            .any(|block| matches!(block, ContentBlock::ToolUse { id, .. } if id == result_id))
-    };
-    let mut result_ids = result
-        .content
-        .iter()
-        .filter_map(|block| match block {
-            ContentBlock::ToolResult { tool_use_id, .. } => Some(tool_use_id.as_str()),
-            _ => None,
-        })
-        .peekable();
-    let matches_round = if result_ids.peek().is_some() {
-        result_ids.all(matches_call)
-    } else {
-        tool_use_id.as_deref().is_some_and(matches_call)
-    };
-    if matches_round {
-        return assistant_index;
+    if (last.is_delegation() || matches!(last.kind, TranscriptKind::ToolExchange { .. }))
+        && let Some((index, call)) = visible.find(|(_, item)| !item.is_delegation())
+        && matches!(call.kind, TranscriptKind::AssistantTurn)
+        && let Some(assistant) = &call.message
+        && (last.answers(assistant)
+            || (last.is_delegation()
+                && assistant
+                    .content
+                    .iter()
+                    .any(|block| matches!(block, ContentBlock::ToolUse { .. }))))
+    {
+        return index;
     }
     last_index
 }

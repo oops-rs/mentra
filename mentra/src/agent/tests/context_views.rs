@@ -401,3 +401,86 @@ async fn check_recall<S: RuntimeStore + Clone + 'static>(store: S) {
     assert!(contains(left, "LeftSummary"));
     assert!(!contains(left, "RightEpisode"));
 }
+
+#[tokio::test]
+async fn a_delegating_round_stays_paired_before_during_and_after_compaction() {
+    use crate::test::MockToolCall;
+    use serde_json::json;
+
+    for mode in ["auto", "inline", "off"] {
+        let mut calls =
+            vec![MockToolCall::new("task", json!({"prompt":"child work"})).with_id("delegation")];
+        if mode == "inline" {
+            calls.push(MockToolCall::new("compact", json!({})).with_id("summary"));
+        }
+        let store = VolatileRuntimeStore::new();
+        let mut builder = MockRuntime::builder()
+            .with_store(store.clone())
+            .tool_calls(calls)
+            .text("e".repeat(4000));
+        let mut cfg = config();
+        cfg.compaction.auto_compact_threshold_percent = None;
+        if mode == "auto" {
+            cfg.compaction.auto_compact_threshold_tokens = Some(500);
+        }
+        if mode != "off" {
+            builder = builder.text("progress");
+        }
+        let mock = builder.text("done").build().unwrap();
+        let mut agent = mock
+            .runtime()
+            .spawn_with_config("parent", mock.model(), cfg)
+            .unwrap();
+        assert_eq!(
+            agent.send(input("delegate")).await.unwrap().text(),
+            "done",
+            "{mode}"
+        );
+        let requests = mock.recorded_requests().await;
+        let messages = &requests.last().unwrap().messages;
+        assert_eq!(requests.len(), if mode == "off" { 3 } else { 4 });
+        assert!(contains(messages, "delegation-result"));
+        let call = messages
+            .iter()
+            .position(|m| {
+                m.content
+                    .iter()
+                    .any(|b| matches!(b, ContentBlock::ToolUse { id, .. } if id == "delegation"))
+            })
+            .unwrap_or_else(|| panic!("{mode} lost the parent call"));
+        let results = messages[call + 1]
+            .content
+            .iter()
+            .filter_map(|b| match b {
+                ContentBlock::ToolResult { tool_use_id, .. } => Some(tool_use_id.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        if mode == "inline" {
+            assert_eq!(results, ["delegation", "summary"]);
+        } else {
+            assert_eq!(results, ["delegation"], "{mode}");
+        }
+        let source = agent.transcript().items();
+        assert!(matches!(source[1].kind, TranscriptKind::AssistantTurn));
+        assert!(matches!(
+            source[2].kind,
+            TranscriptKind::DelegationRequest { .. }
+        ));
+        assert!(matches!(
+            source[3].kind,
+            TranscriptKind::DelegationResult { .. }
+        ));
+        assert!(matches!(
+            source[4].kind,
+            TranscriptKind::ToolExchange { .. }
+        ));
+        let id = agent.id().to_owned();
+        let history = agent.history().to_vec();
+        drop(agent);
+        drop(mock);
+        let reopened = MockRuntime::builder().with_store(store).build().unwrap();
+        let resumed = reopened.runtime().resume_agent(&id).unwrap();
+        assert_eq!(resumed.history(), history, "reconstructed {mode} order");
+    }
+}

@@ -510,6 +510,43 @@ impl TranscriptItem {
         matches!(self.kind, TranscriptKind::UserTurn)
     }
 
+    pub(crate) fn is_delegation(&self) -> bool {
+        matches!(
+            self.kind,
+            TranscriptKind::DelegationRequest { .. } | TranscriptKind::DelegationResult { .. }
+        )
+    }
+
+    /// A runtime tool round returns one result message for the whole batch.
+    /// Older entries can carry the ID only in the journal kind.
+    pub(crate) fn answers(&self, assistant: &Message) -> bool {
+        let TranscriptKind::ToolExchange { tool_use_id, .. } = &self.kind else {
+            return false;
+        };
+        let Some(result) = &self.message else {
+            return false;
+        };
+        let matches_call = |result_id: &str| {
+            assistant
+                .content
+                .iter()
+                .any(|block| matches!(block, ContentBlock::ToolUse { id, .. } if id == result_id))
+        };
+        let mut result_ids = result
+            .content
+            .iter()
+            .filter_map(|block| match block {
+                ContentBlock::ToolResult { tool_use_id, .. } => Some(tool_use_id.as_str()),
+                _ => None,
+            })
+            .peekable();
+        if result_ids.peek().is_some() {
+            result_ids.all(matches_call)
+        } else {
+            tool_use_id.as_deref().is_some_and(matches_call)
+        }
+    }
+
     pub fn is_delegation_result(&self) -> bool {
         matches!(self.kind, TranscriptKind::DelegationResult { .. })
     }

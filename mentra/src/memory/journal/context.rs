@@ -65,6 +65,34 @@ fn index(items: &[TranscriptItem]) -> HashMap<&EntryId, &TranscriptItem> {
     items.iter().map(|item| (&item.id, item)).collect()
 }
 
+/// Incremental provider order, shared by live appends and reconstruction.
+/// A task writes delegation events while its parent call is open. Keep
+/// those events visible just after the result so providers see a contiguous
+/// tool exchange. The source path retains the actual order of events.
+#[derive(Default)]
+pub(super) struct WorkingHistory {
+    pub(super) messages: Vec<Message>,
+    delegation_start: Option<usize>,
+}
+
+impl WorkingHistory {
+    pub(super) fn push(&mut self, item: &TranscriptItem) {
+        let Some(message) = item.project_message() else {
+            return;
+        };
+        if item.is_delegation() {
+            self.delegation_start.get_or_insert(self.messages.len());
+        } else if let Some(start) = self.delegation_start.take()
+            && start > 0
+            && item.answers(&self.messages[start - 1])
+        {
+            self.messages.insert(start, message);
+            return;
+        }
+        self.messages.push(message);
+    }
+}
+
 impl AgentMemoryState {
     pub(super) fn target_views(&mut self) -> &mut ContextViews {
         match &mut self.run {
@@ -102,10 +130,12 @@ impl AgentMemoryState {
             .count()
     }
 
-    pub(super) fn history(&self) -> Vec<Message> {
-        self.context_items()
-            .filter_map(TranscriptItem::project_message)
-            .collect()
+    pub(super) fn history(&self) -> WorkingHistory {
+        let mut history = WorkingHistory::default();
+        for item in self.context_items() {
+            history.push(item);
+        }
+        history
     }
 
     pub(crate) fn context_transcript(&self) -> AgentTranscript {
