@@ -5,7 +5,7 @@ mod archive;
 mod bounds;
 mod projection;
 
-use projection::summary_input;
+use projection::{fit_input, summary_input};
 
 pub(crate) use archive::archive_transcript;
 #[cfg(test)]
@@ -182,6 +182,9 @@ pub struct CompactionRequest {
     /// Optional destination for standalone compaction. A runtime supplies
     /// None and handles its own archives under the configured store policy.
     pub transcript_dir: Option<PathBuf>,
+    /// Character budget for the JSON evidence sent to either summarizer.
+    /// Favor recent entries and excerpt only the boundary entry's body.
+    /// If no evidence can fit, the standard engine skips the pass.
     pub summary_max_input_chars: usize,
     pub summary_max_output_tokens: u32,
     pub preserve_recent_user_tokens: usize,
@@ -358,7 +361,13 @@ impl CompactionEngine for StandardCompactionEngine {
         }
 
         request.bounds.check()?;
-        let input = summary_input(compacted_prefix);
+        let input = fit_input(
+            summary_input(compacted_prefix),
+            request.summary_max_input_chars,
+        )?;
+        if input.is_empty() {
+            return Ok(None);
+        }
         let extracted = extract_summary_context(&input);
         let mut provider_usage = Vec::new();
         let native = match request.mode {
@@ -501,9 +510,8 @@ async fn summarize_locally(
     input: &[CompactionInputItem],
     extracted: &ExtractedContext,
 ) -> Result<CompactionPass<CompactionSummary>, RuntimeError> {
-    let serialized =
+    let transcript =
         serde_json::to_string(input).map_err(RuntimeError::FailedToSerializeTranscript)?;
-    let transcript = truncate_to_char_boundary(&serialized, request.summary_max_input_chars);
     let context_preamble = format_extracted_context(extracted);
 
     let system = "\
@@ -525,7 +533,15 @@ Each key should contain concrete, specific information -- not vague summaries.\n
 File paths, command outputs, and error messages should be quoted verbatim.";
 
     let mut prompt = String::new();
-    if !context_preamble.is_empty() {
+    // The fact list repeats evidence. Never let a long line in that
+    // preamble defeat the input bound.
+    if !context_preamble.is_empty()
+        && transcript
+            .chars()
+            .count()
+            .saturating_add(context_preamble.chars().count())
+            <= request.summary_max_input_chars
+    {
         prompt.push_str("=== EXTRACTED FACTS (must preserve verbatim) ===\n");
         prompt.push_str(&context_preamble);
         prompt.push_str("\n=== END EXTRACTED FACTS ===\n\n");
@@ -537,7 +553,7 @@ File paths, command outputs, and error messages should be quoted verbatim.";
         prompt.push('\n');
     }
     prompt.push_str("\nTranscript JSON:\n");
-    prompt.push_str(transcript);
+    prompt.push_str(&transcript);
     // Guarded rather than plainly awaited: this is the one long await in a
     // compaction, and until it was bounded a cancelled run kept going until
     // the summarizer answered.
@@ -732,19 +748,4 @@ fn approx_token_count_items(items: &[TranscriptItem]) -> usize {
         .iter()
         .map(|item| approx_token_count(&item.text()))
         .sum()
-}
-
-/// Truncate to at most `max_chars` characters without splitting one.
-///
-/// Shared with the memory engine's search-preview helper.
-pub(crate) fn truncate_to_char_boundary(input: &str, max_chars: usize) -> &str {
-    if input.chars().count() <= max_chars {
-        return input;
-    }
-
-    let mut end = input.len();
-    for (index, _) in input.char_indices().take(max_chars + 1) {
-        end = index;
-    }
-    &input[..end]
 }

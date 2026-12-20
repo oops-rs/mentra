@@ -198,9 +198,104 @@ fn reused_call_ids_are_scoped_to_the_assistant_that_emitted_them() {
         result(),
         call("open"),
     ]);
-    assert!(matches!(&projected[..],[
-        CompactionInputItem::ToolExchange{request:Some(a),..},
-        CompactionInputItem::ToolExchange{request:Some(b),..},
-        CompactionInputItem::AssistantTurn{content:c}
-    ] if a.contains("first") && b.contains("second") && c.contains("open")));
+    assert!(matches!(
+        &projected[..],
+        [
+            CompactionInputItem::ToolExchange { request: Some(a), .. },
+            CompactionInputItem::ToolExchange { request: Some(b), .. },
+            CompactionInputItem::AssistantTurn { content: c }
+        ] if a.contains("first") && b.contains("second") && c.contains("open")
+    ));
+}
+
+#[tokio::test]
+async fn bounded_summary_is_the_same_valid_json_for_remote_and_local_fallback() {
+    let model = ModelInfo::new("test", "observer");
+    let items = vec![
+        user_turn_item("obsolete material"),
+        TranscriptItem::assistant_turn(Message::assistant(ContentBlock::ToolUse {
+            id: "id".into(),
+            name: "read".into(),
+            input: json!({"path":"src/main.rs"}),
+        })),
+        transcript_item_from_message(Message::user(ContentBlock::ToolResult {
+            tool_use_id: "id".into(),
+            content: format!("start {} end", "中😀\n\t\x01\\\"".repeat(200)).into(),
+            is_error: true,
+        })),
+        TranscriptItem::assistant_turn(Message::assistant(ContentBlock::text("latest"))),
+        user_turn_item("continue"),
+    ];
+    let provider = Arc::new(ObserveFallback::default());
+    let mut request = request_for(items, "limited", &model);
+    request.mode = CompactionMode::PreferRemote;
+    request.summary_max_input_chars = 320;
+    let result = StandardCompactionEngine
+        .compact(provider.clone(), request)
+        .await
+        .unwrap();
+    assert!(result.is_some());
+    let prompt = provider.local.lock().unwrap();
+    let json = prompt.split_once("Transcript JSON:\n").unwrap().1;
+    assert!(json.chars().count() <= 320);
+    let local: Vec<CompactionInputItem> = serde_json::from_str(json).expect("complete JSON");
+    assert_eq!(local, *provider.remote.lock().unwrap());
+    let [
+        CompactionInputItem::ToolExchange {
+            request: Some(call),
+            result,
+            is_error: true,
+        },
+        CompactionInputItem::AssistantTurn { content },
+    ] = local.as_slice()
+    else {
+        panic!("wrong selection")
+    };
+    assert_eq!(content, "latest");
+    assert_eq!(serde_json::from_str::<Value>(call).unwrap()["id"], "id");
+    assert!(result.starts_with("start") && result.contains("…") && result.ends_with("end"));
+}
+
+#[test]
+fn every_limit_preserves_json_boundaries_and_exact_fit_loses_no_content() {
+    let text = (0..=127u8).map(char::from).collect::<String>() + "😀你好\u{2028}";
+    let input = vec![
+        CompactionInputItem::UserTurn {
+            content: text.clone(),
+        },
+        CompactionInputItem::AssistantTurn { content: text },
+    ];
+    let size = serde_json::to_string(&input).unwrap().chars().count();
+    for limit in 0..=size {
+        let fitted = fit_input(input.clone(), limit).unwrap();
+        if !fitted.is_empty() {
+            let encoded = serde_json::to_string(&fitted).unwrap();
+            assert!(encoded.chars().count() <= limit, "{limit}");
+        }
+        assert_eq!(fitted == input, limit == size);
+    }
+}
+
+#[tokio::test]
+async fn an_unrepresentable_envelope_skips_both_providers_and_the_archive() {
+    let model = ModelInfo::new("test", "observer");
+    let provider = Arc::new(ObserveFallback::default());
+    let mut request = request_for(
+        vec![user_turn_item("hello"), user_turn_item("next")],
+        "tiny",
+        &model,
+    );
+    request.mode = CompactionMode::PreferRemote;
+    request.summary_max_input_chars = 1;
+    let archive = request.transcript_dir.clone().unwrap();
+    assert!(
+        StandardCompactionEngine
+            .compact(provider.clone(), request)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(!archive.exists());
+    assert!(provider.remote.lock().unwrap().is_empty());
+    assert!(provider.local.lock().unwrap().is_empty());
 }

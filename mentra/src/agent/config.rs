@@ -191,6 +191,9 @@ pub struct CompactionConfig {
     #[serde(default = "default_auto_compact_threshold_percent")]
     pub auto_compact_threshold_percent: Option<u8>,
     pub transcript_dir: PathBuf,
+    /// Character budget for the JSON evidence sent to either summarizer.
+    /// Favor recent entries and excerpt only the boundary entry's body.
+    /// If no evidence can fit, the standard engine skips the pass.
     pub summary_max_input_chars: usize,
     pub summary_max_output_tokens: u32,
     #[serde(default)]

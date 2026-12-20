@@ -10,7 +10,6 @@ use super::MemoryScope;
 
 use crate::{
     EntryId, Message,
-    compaction::truncate_to_char_boundary,
     provider::ContentBlock,
     runtime::{RuntimeError, RuntimeHookEvent, RuntimeHooks, RuntimeStore, TaskItem},
 };
@@ -524,7 +523,7 @@ fn kind_label(kind: MemoryRecordKind) -> &'static str {
 }
 
 fn preview_text(text: &str, limit: usize) -> String {
-    truncate_to_char_boundary(text.trim(), limit).to_string()
+    text.trim().chars().take(limit).collect()
 }
 
 fn now_secs() -> i64 {

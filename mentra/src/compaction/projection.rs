@@ -125,3 +125,93 @@ fn prose(kind: &TranscriptKind, content: String) -> Input {
         TranscriptKind::CompactionSummary { .. } => Input::CompactionSummary { content },
     }
 }
+
+/// Fit a suffix of complete typed entries into the JSON character budget.
+/// Only the boundary entry's text can be excerpted. The tool envelope,
+/// including the call ID, arguments and error bit, remains indivisible.
+/// If even the last envelope cannot fit, there is no useful pass to make.
+pub(super) fn fit_input(
+    mut items: Vec<Input>,
+    limit: usize,
+) -> Result<Vec<Input>, crate::error::RuntimeError> {
+    let mut left = limit.saturating_sub(2); // array brackets
+    let mut first = items.len();
+    for item in items.iter_mut().rev() {
+        // Serialize only the envelope when measuring. Tool output can
+        // be much larger than the entire budget.
+        let text = std::mem::take(body(item));
+        let envelope = encoded_len(item)?;
+        let room = left.saturating_sub(envelope);
+        let cost = envelope
+            + text
+                .chars()
+                .take(room.saturating_add(1))
+                .map(json_width)
+                .sum::<usize>();
+        if cost > left {
+            if let Some(excerpt) = excerpt(&text, room) {
+                *body(item) = excerpt;
+                first -= 1;
+            }
+            break;
+        }
+        *body(item) = text;
+        first -= 1;
+        left = left.saturating_sub(cost + 1); // separator before the next item
+    }
+    items.drain(..first);
+    Ok(items)
+}
+
+fn encoded_len(item: &Input) -> Result<usize, crate::error::RuntimeError> {
+    serde_json::to_string(item)
+        .map(|encoded| encoded.chars().count())
+        .map_err(crate::error::RuntimeError::FailedToSerializeTranscript)
+}
+
+fn body(item: &mut Input) -> &mut String {
+    match item {
+        Input::ToolExchange { result, .. } => result,
+        Input::AssistantTurn { content }
+        | Input::UserTurn { content }
+        | Input::CanonicalContext { content }
+        | Input::MemoryRecall { content }
+        | Input::DelegationResult { content, .. }
+        | Input::CompactionSummary { content } => content,
+    }
+}
+
+// Count escaped JSON characters while slicing the original UTF-8 string.
+// A byte boundary in the serialized text could split a JSON escape.
+fn excerpt(text: &str, room: usize) -> Option<String> {
+    const GAP: &str = "[…]";
+    let available = room.checked_sub(GAP.chars().count())?;
+    let mut head = 0;
+    let mut tail = text.len();
+    let mut remaining = available;
+    for ch in text.chars() {
+        let width = json_width(ch);
+        if remaining - available / 2 < width {
+            break;
+        }
+        remaining -= width;
+        head += ch.len_utf8();
+    }
+    for ch in text[head..].chars().rev() {
+        let width = json_width(ch);
+        if remaining < width {
+            break;
+        }
+        remaining -= width;
+        tail -= ch.len_utf8();
+    }
+    (head > 0 || tail < text.len()).then(|| format!("{}{GAP}{}", &text[..head], &text[tail..]))
+}
+
+fn json_width(ch: char) -> usize {
+    match ch {
+        '"' | '\\' | '\n' | '\r' | '\t' | '\x08' | '\x0c' => 2,
+        '\x00'..='\x1f' => 6,
+        _ => 1,
+    }
+}
