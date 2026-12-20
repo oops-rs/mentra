@@ -6,7 +6,8 @@ use std::{
 use crate::{
     background::{BackgroundNotification, BackgroundStore, BackgroundTaskSummary},
     memory::{
-        MemoryCursor, MemoryRecord, MemorySearchRequest, MemoryStore, SqliteHybridMemoryStore,
+        MemoryCursor, MemoryRecord, MemoryScope, MemorySearchRequest, MemoryStore,
+        SqliteHybridMemoryStore,
     },
     runtime::{
         AgentStore, AuditStore, LeaseStore, LoadedAgentState, PermissionRuleContext,
@@ -182,6 +183,14 @@ impl BackgroundStore for HybridRuntimeStore {
 impl MemoryStore for HybridRuntimeStore {
     fn upsert_records(&self, records: &[MemoryRecord]) -> Result<(), RuntimeError> {
         self.memory.upsert_records(records)
+    }
+
+    fn search_records_in_scope(
+        &self,
+        request: &MemorySearchRequest,
+        scope: &MemoryScope<'_>,
+    ) -> Result<Vec<MemoryRecord>, RuntimeError> {
+        self.memory.search_records_in_scope(request, scope)
     }
 
     fn search_records_with_options(

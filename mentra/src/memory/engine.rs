@@ -6,6 +6,8 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
+use super::MemoryScope;
+
 use crate::{
     EntryId, Message,
     compaction::truncate_to_char_boundary,
@@ -112,6 +114,17 @@ pub trait MemoryStore: Send + Sync {
         &self,
         request: &MemorySearchRequest,
     ) -> Result<Vec<MemoryRecord>, RuntimeError>;
+    /// Built-in search backends apply eligibility before the result limit.
+    /// Custom stores may override this to fill the page with eligible hits.
+    fn search_records_in_scope(
+        &self,
+        request: &MemorySearchRequest,
+        scope: &MemoryScope<'_>,
+    ) -> Result<Vec<MemoryRecord>, RuntimeError> {
+        let mut records = self.search_records_with_options(request)?;
+        records.retain(|record| scope.includes(record));
+        Ok(records)
+    }
     fn search_records(
         &self,
         agent_id: &str,
@@ -157,6 +170,14 @@ impl MemoryEngine {
         &self,
         request: MemorySearchRequest,
     ) -> Result<Vec<MemoryHit>, RuntimeError> {
+        self.search_in_scope(request, MemoryScope::default()).await
+    }
+
+    pub(crate) async fn search_in_scope(
+        &self,
+        request: MemorySearchRequest,
+        scope: MemoryScope<'_>,
+    ) -> Result<Vec<MemoryHit>, RuntimeError> {
         let _ = self.hooks.emit_runtime(
             self.store.as_ref(),
             &RuntimeHookEvent::MemorySearchStarted {
@@ -165,7 +186,7 @@ impl MemoryEngine {
                 query_preview: preview_text(&request.query, 120),
             },
         );
-        let records = match self.store.search_records_with_options(&request) {
+        let records = match self.store.search_records_in_scope(&request, &scope) {
             Ok(records) => records,
             Err(error) => {
                 let _ = self.hooks.emit_runtime(

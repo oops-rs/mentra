@@ -6,7 +6,9 @@ use std::{
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use crate::{
-    memory::{MemoryCursor, MemoryRecord, MemoryRecordKind, MemorySearchRequest, MemoryStore},
+    memory::{
+        MemoryCursor, MemoryRecord, MemoryRecordKind, MemoryScope, MemorySearchRequest, MemoryStore,
+    },
     runtime::RuntimeError,
 };
 
@@ -75,6 +77,7 @@ impl SqliteHybridMemoryStore {
     fn search_records_raw(
         &self,
         request: &MemorySearchRequest,
+        scope: &MemoryScope<'_>,
     ) -> Result<Vec<MemoryRecord>, RuntimeError> {
         if request.query.trim().is_empty() || request.limit == 0 {
             return Ok(Vec::new());
@@ -108,29 +111,34 @@ impl SqliteHybridMemoryStore {
             )
             .map_err(sqlite_error)?;
 
-        let candidate_limit = request.limit.saturating_mul(5).clamp(10, 50) as i64;
+        let candidate_limit = request.limit.saturating_mul(5).clamp(10, 50);
         let mut records = stmt
-            .query_map(params![request.agent_id, query, candidate_limit], |row| {
-                let kind = row.get::<_, String>(2)?;
-                let source_json = row.get::<_, Option<String>>(7)?;
-                let pinned = row.get::<_, i64>(8)? != 0;
-                let raw_rank = row.get::<_, Option<f64>>(9)?.unwrap_or(0.0);
-                let created_at = row.get::<_, i64>(5)?;
-                let score = rank_score(parse_memory_kind(&kind), pinned, created_at, raw_rank);
-                Ok(MemoryRecord {
-                    record_id: row.get(0)?,
-                    agent_id: row.get(1)?,
-                    kind: parse_memory_kind(&kind),
-                    content: row.get(3)?,
-                    source_revision: row.get::<_, i64>(4)? as u64,
-                    created_at,
-                    metadata_json: row.get(6)?,
-                    source: decode_source(source_json),
-                    pinned,
-                    score: Some(score),
-                })
-            })
+            .query_map(
+                params![request.agent_id, query, scope.sql_limit(candidate_limit)],
+                |row| {
+                    let kind = row.get::<_, String>(2)?;
+                    let source_json = row.get::<_, Option<String>>(7)?;
+                    let pinned = row.get::<_, i64>(8)? != 0;
+                    let raw_rank = row.get::<_, Option<f64>>(9)?.unwrap_or(0.0);
+                    let created_at = row.get::<_, i64>(5)?;
+                    let score = rank_score(parse_memory_kind(&kind), pinned, created_at, raw_rank);
+                    Ok(MemoryRecord {
+                        record_id: row.get(0)?,
+                        agent_id: row.get(1)?,
+                        kind: parse_memory_kind(&kind),
+                        content: row.get(3)?,
+                        source_revision: row.get::<_, i64>(4)? as u64,
+                        created_at,
+                        metadata_json: row.get(6)?,
+                        source: decode_source(source_json),
+                        pinned,
+                        score: Some(score),
+                    })
+                },
+            )
             .map_err(sqlite_error)?
+            .filter(|row| row.as_ref().map_or(true, |record| scope.includes(record)))
+            .take(candidate_limit)
             .collect::<Result<Vec<_>, _>>()
             .map_err(sqlite_error)?;
 
@@ -211,7 +219,15 @@ impl MemoryStore for SqliteHybridMemoryStore {
         &self,
         request: &MemorySearchRequest,
     ) -> Result<Vec<MemoryRecord>, RuntimeError> {
-        self.search_records_raw(request)
+        self.search_records_raw(request, &MemoryScope::default())
+    }
+
+    fn search_records_in_scope(
+        &self,
+        request: &MemorySearchRequest,
+        scope: &MemoryScope<'_>,
+    ) -> Result<Vec<MemoryRecord>, RuntimeError> {
+        self.search_records_raw(request, scope)
     }
 
     fn delete_records(&self, record_ids: &[String]) -> Result<(), RuntimeError> {

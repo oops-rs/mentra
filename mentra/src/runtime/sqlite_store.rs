@@ -12,7 +12,7 @@ use crate::{
         BackgroundNotification, BackgroundStore, BackgroundTaskStatus, BackgroundTaskSummary,
     },
     memory::journal::AgentMemoryState,
-    memory::{MemoryCursor, MemoryRecord, MemorySearchRequest, MemoryStore},
+    memory::{MemoryCursor, MemoryRecord, MemoryScope, MemorySearchRequest, MemoryStore},
     provider::ProviderId,
     runtime::TaskItem,
     session::permission::{RememberedRule, RuleKey},
@@ -1489,6 +1489,14 @@ impl MemoryStore for SqliteRuntimeStore {
         &self,
         request: &MemorySearchRequest,
     ) -> Result<Vec<MemoryRecord>, RuntimeError> {
+        self.search_records_in_scope(request, &MemoryScope::default())
+    }
+
+    fn search_records_in_scope(
+        &self,
+        request: &MemorySearchRequest,
+        scope: &MemoryScope<'_>,
+    ) -> Result<Vec<MemoryRecord>, RuntimeError> {
         if request.query.trim().is_empty() || request.limit == 0 {
             return Ok(Vec::new());
         }
@@ -1520,7 +1528,7 @@ impl MemoryStore for SqliteRuntimeStore {
             .map_err(sqlite_error)?;
 
         stmt.query_map(
-            params![request.agent_id, query, request.limit as i64],
+            params![request.agent_id, query, scope.sql_limit(request.limit)],
             |row| {
                 let kind = row.get::<_, String>(2)?;
                 Ok(MemoryRecord {
@@ -1538,6 +1546,8 @@ impl MemoryStore for SqliteRuntimeStore {
             },
         )
         .map_err(sqlite_error)?
+        .filter(|row| row.as_ref().map_or(true, |record| scope.includes(record)))
+        .take(request.limit)
         .collect::<Result<Vec<_>, _>>()
         .map_err(sqlite_error)
     }

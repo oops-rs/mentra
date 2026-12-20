@@ -286,3 +286,118 @@ async fn rolled_back_summaries_are_never_published_or_recalled() {
             .is_empty()
     );
 }
+
+#[tokio::test]
+async fn automatic_recall_stays_on_the_selected_branch_while_manual_search_spans_the_tree() {
+    check_recall(VolatileRuntimeStore::new()).await;
+    #[cfg(feature = "store-sqlite")]
+    {
+        let dir = Directory::new();
+        check_recall(crate::runtime::SqliteRuntimeStore::new(
+            dir.0.join("db.sqlite"),
+        ))
+        .await;
+        check_recall(crate::HybridRuntimeStore::new(dir.0.join("hybrid.sqlite"))).await;
+    }
+}
+
+async fn check_recall<S: RuntimeStore + Clone + 'static>(store: S) {
+    use crate::memory::{
+        MemoryEngine, MemoryRecord, MemoryRecordKind, MemoryScope, MemorySearchRequest,
+    };
+    let mut cfg = config();
+    cfg.memory.auto_recall_enabled = true;
+    cfg.memory.auto_recall_limit = 10;
+    let (id, left) = {
+        let mock = MockRuntime::builder()
+            .with_store(store.clone())
+            .text("common answer")
+            .text("needle LeftEpisode")
+            .text("needle LeftSummary")
+            .build()
+            .unwrap();
+        let mut session = mock
+            .runtime()
+            .create_session_with_config("recall", mock.model(), cfg)
+            .unwrap();
+        session.append_turn(input("common")).await.unwrap();
+        let root = session.leaf().unwrap().clone();
+        session.append_turn(input("needle left")).await.unwrap();
+        let left = session.leaf().unwrap().clone();
+        session.compact(None).await.unwrap().unwrap();
+        let id = session.agent_id().to_owned();
+        let engine = MemoryEngine::new(std::sync::Arc::new(store.clone()), Default::default());
+        engine.pin(&id, 0, "needle SharedFact").unwrap();
+        session.branch_from(&root).unwrap();
+        (id, left)
+    };
+    let mock = MockRuntime::builder()
+        .with_store(store.clone())
+        .text("needle RightEpisode")
+        .text("left again")
+        .build()
+        .unwrap();
+    let mut session = mock.runtime().resume_session(&id).unwrap();
+    session.append_turn(input("needle right")).await.unwrap();
+    let records = store.search_records(&id, "needle", 10).unwrap();
+    for (kind, text) in [
+        (MemoryRecordKind::Episode, "LeftEpisode"),
+        (MemoryRecordKind::Summary, "LeftSummary"),
+        (MemoryRecordKind::Episode, "RightEpisode"),
+        (MemoryRecordKind::Fact, "SharedFact"),
+    ] {
+        assert!(
+            records
+                .iter()
+                .any(|r| r.kind == kind && r.content.contains(text)),
+            "explicit search lost {text}"
+        );
+    }
+    // More hidden candidates than the hybrid rerank window. Even with a
+    // limit of one, the visible match must still reach the caller.
+    let mut candidates = (1..=60)
+        .map(|rev| {
+            let mut record = MemoryRecord::summary(&id, 100 + rev, "crowded crowded".into())
+                .at_entry(&left, None);
+            record.created_at = 100 + rev as i64;
+            record
+        })
+        .collect::<Vec<_>>();
+    candidates.push(MemoryRecord::summary(&id, 200, "crowded legacy".into()));
+    let mut visible = MemoryRecord::summary(&id, 201, "crowded from here".into())
+        .at_entry(session.leaf().unwrap(), None);
+    visible.created_at = 1;
+    candidates.push(visible);
+    store.upsert_records(&candidates).unwrap();
+    let records = store
+        .search_records_in_scope(
+            &MemorySearchRequest {
+                agent_id: id.clone(),
+                query: "crowded".into(),
+                limit: 1,
+                char_budget: None,
+            },
+            &MemoryScope::on_path(session.replay()),
+        )
+        .unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].content, "crowded from here");
+    session.branch_from(&left).unwrap();
+    session.append_turn(input("needle again")).await.unwrap();
+    let requests = mock.recorded_requests().await;
+    assert_eq!(requests.len(), 2);
+    let right = &requests[0].messages;
+    assert!(contains(right, "SharedFact"));
+    assert!(
+        !contains(right, "LeftEpisode"),
+        "right request recalled the other branch's episode"
+    );
+    assert!(
+        !contains(right, "LeftSummary"),
+        "right request recalled the other branch's summary"
+    );
+    let left = &requests[1].messages;
+    assert!(contains(left, "SharedFact"));
+    assert!(contains(left, "LeftSummary"));
+    assert!(!contains(left, "RightEpisode"));
+}

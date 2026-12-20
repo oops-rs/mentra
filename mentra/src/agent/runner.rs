@@ -6,7 +6,7 @@ use crate::{
     compaction::CompactionBounds,
     error::RuntimeError,
     memory::journal::PendingTurnState,
-    memory::{MemorySearchRequest, build_search_query, recalled_memory_message},
+    memory::{MemoryScope, MemorySearchRequest, build_search_query, recalled_memory_message},
     provider::Request,
     runtime::{EarlyEnd, RunOptions, RuntimeHookEvent, control::is_transient_provider_error},
     team::format_inbox,
@@ -678,12 +678,15 @@ impl<'a> TurnRunner<'a> {
         }
 
         let memory = self.agent.runtime.memory_engine();
-        let search = memory.search(MemorySearchRequest {
-            agent_id: self.agent.id().to_string(),
-            query,
-            limit: self.agent.config().memory.auto_recall_limit,
-            char_budget: Some(self.agent.config().memory.auto_recall_char_budget),
-        });
+        let search = memory.search_in_scope(
+            MemorySearchRequest {
+                agent_id: self.agent.id().to_string(),
+                query,
+                limit: self.agent.config().memory.auto_recall_limit,
+                char_budget: Some(self.agent.config().memory.auto_recall_char_budget),
+            },
+            MemoryScope::on_path(self.agent.transcript()),
+        );
         let hits = match tokio::time::timeout(MEMORY_SEARCH_TIMEOUT, search).await {
             Ok(Ok(hits)) => hits,
             Ok(Err(_error)) => return None,

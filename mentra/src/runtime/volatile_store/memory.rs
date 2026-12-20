@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use crate::{
-    memory::{MemoryCursor, MemoryRecord, MemorySearchRequest, MemoryStore},
+    memory::{MemoryCursor, MemoryRecord, MemoryScope, MemorySearchRequest, MemoryStore},
     runtime::RuntimeError,
 };
 
@@ -44,6 +44,14 @@ impl MemoryStore for VolatileRuntimeStore {
         &self,
         request: &MemorySearchRequest,
     ) -> Result<Vec<MemoryRecord>, RuntimeError> {
+        self.search_records_in_scope(request, &MemoryScope::default())
+    }
+
+    fn search_records_in_scope(
+        &self,
+        request: &MemorySearchRequest,
+        scope: &MemoryScope<'_>,
+    ) -> Result<Vec<MemoryRecord>, RuntimeError> {
         if request.limit == 0 {
             return Ok(Vec::new());
         }
@@ -58,7 +66,7 @@ impl MemoryStore for VolatileRuntimeStore {
             .records
             .values()
             .filter(|record| {
-                if record.agent_id != request.agent_id {
+                if record.agent_id != request.agent_id || !scope.includes(record) {
                     return false;
                 }
                 let content = record.content.to_lowercase();
