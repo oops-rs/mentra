@@ -399,23 +399,14 @@ impl FileRuntimeStore {
         // A reader can never apply it to the new snapshot.
         let _ = std::fs::remove_file(dir.join(PENDING_FILE));
 
-        // 3. The convenience pointer, kept last so it never names an entry
-        //    the log has not committed.
+        // state.json has already committed the turn and its charges.
+        // A shell hint cannot reject that commit. Refresh it on every
+        // full save so a transient error repairs itself.
         let leaf_path = dir.join(LEAF_FILE);
-        match memory.transcript.leaf() {
-            Some(leaf) => {
-                fs_util::atomic_replace(&leaf_path, format!("{leaf}\n").as_bytes())?;
-            }
-            None => match std::fs::remove_file(&leaf_path) {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => {
-                    return Err(store_error(
-                        &format!("remove '{}'", leaf_path.display()),
-                        error,
-                    ));
-                }
-            },
+        if let Some(leaf) = memory.transcript.leaf() {
+            let _ = fs_util::atomic_replace(&leaf_path, format!("{leaf}\n").as_bytes());
+        } else {
+            let _ = std::fs::remove_file(leaf_path);
         }
         Ok(())
     }

@@ -36,7 +36,8 @@
 //! which logged entries are live and in what order — the transcript tree in
 //! `transcript.jsonl` is the full history (abandoned branches and entries
 //! superseded by compaction or run rollback stay in the log), and `leaf` is
-//! the maintained pointer a shell tool can read without parsing JSON.
+//! a best-effort pointer for shell tools. A failed pointer update can
+//! leave it stale until the next full save. Recovery always uses the snapshot.
 //!
 //! ## Concurrency
 //!

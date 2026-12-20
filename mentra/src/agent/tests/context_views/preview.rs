@@ -184,3 +184,33 @@ fn exercise_sqlite<S: RuntimeStore + Clone + 'static>(store: S, path: &std::path
         .unwrap();
     assert_eq!(rows, 0);
 }
+
+#[tokio::test]
+async fn a_failed_leaf_hint_cannot_reject_already_committed_text_and_usage() {
+    let root = Directory::new();
+    let store = FileRuntimeStore::new(&root.0);
+    let (_mock, mut agent) = open(&store);
+    stream(&store, &mut agent);
+    let dir = store.agent_dir(agent.id());
+    let hint = dir.join("leaf");
+    fs::rename(&hint, dir.join("first-leaf")).unwrap();
+    fs::create_dir(&hint).unwrap(); // Reject atomic replacement on every platform.
+    let usage = TokenUsage {
+        input_tokens: Some(17),
+        ..Default::default()
+    };
+    let committed = agent.memory.commit_assistant_message(
+        Message::assistant(ContentBlock::text("answer")),
+        Some(&usage),
+    );
+    let saved = agent.turn_accounting().unwrap().unwrap();
+    assert_eq!(saved.usage.as_ref(), Some(&usage));
+    committed.expect("the authoritative state is already committed");
+    assert_loaded(&FileRuntimeStore::new(&root.0), agent.id(), &agent.memory);
+    fs::rename(&hint, dir.join("blocked")).unwrap();
+    agent.memory.finish_run().unwrap();
+    assert_eq!(
+        fs::read_to_string(&hint).unwrap().trim(),
+        agent.leaf().unwrap().as_str()
+    );
+}
