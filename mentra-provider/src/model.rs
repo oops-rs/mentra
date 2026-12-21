@@ -392,6 +392,7 @@ impl ContentBlock {
         }
     }
 
+    #[cfg(feature = "http-providers")]
     pub(crate) fn thinking_fallback_text(&self) -> Option<String> {
         let Self::Thinking {
             thinking, redacted, ..

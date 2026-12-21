@@ -8,6 +8,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt::Display;
 use std::time::Duration;
+#[cfg(feature = "http-providers")]
 use url::Url;
 
 use crate::request::SessionRequestOptions;
@@ -374,6 +375,7 @@ impl ProviderDefinition {
         Ok(headers)
     }
 
+    #[cfg(feature = "http-providers")]
     pub fn request_url_with_auth_for_path(
         &self,
         path: &str,
@@ -390,6 +392,7 @@ impl ProviderDefinition {
         Ok(url)
     }
 
+    #[cfg(feature = "http-providers")]
     pub fn websocket_url_for_path(&self, path: &str) -> Result<Url, url::ParseError> {
         let mut url = Url::parse(&self.url_for_path(path))?;
 
@@ -403,6 +406,7 @@ impl ProviderDefinition {
         Ok(url)
     }
 
+    #[cfg(feature = "http-providers")]
     pub fn websocket_url_with_auth_for_path(
         &self,
         path: &str,
@@ -495,6 +499,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "http-providers")]
     fn request_url_with_auth_appends_query_param_auth() {
         let mut definition = ProviderDefinition::new("test");
         definition.base_url = Some("https://example.com/v1".to_string());

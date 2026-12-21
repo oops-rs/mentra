@@ -1,27 +1,36 @@
+#[cfg(feature = "http-providers")]
 pub mod anthropic;
 mod auth;
+#[cfg(feature = "http-providers")]
 pub mod chat_completions;
 /// OpenAI's independently invoked Decisions API.
+#[cfg(feature = "http-providers")]
 pub mod decisions;
 mod definition;
 pub mod embedding;
 mod error;
 pub mod gateway_ring;
+#[cfg(feature = "http-providers")]
 pub mod gemini;
 #[doc(hidden)]
 pub mod legacy_timestamp;
 mod model;
 mod model_prefix;
+#[cfg(feature = "http-providers")]
 pub mod presets;
 mod registry;
 mod request;
+#[cfg(feature = "http-providers")]
 mod request_fields;
 mod response;
+#[cfg(feature = "http-providers")]
 pub mod responses;
+#[cfg(feature = "http-providers")]
 mod sse;
 mod stream;
 mod tool;
 /// TypeSafe's independently invoked System One API, including Jev.
+#[cfg(feature = "http-providers")]
 pub mod typesafe;
 
 pub use auth::AuthScheme;
@@ -89,7 +98,8 @@ pub use request::ResponsesTransport;
 pub use request::ResponsesVerbosity;
 pub use request::SessionRequestOptions;
 pub use request::ToolSearchMode;
-pub use request_fields::RequestFields;
+/// Extra JSON fields supplied to a compatible provider.
+pub type RequestFields = serde_json::Map<String, serde_json::Value>;
 pub use response::CompactionResponse;
 pub use response::MemorySummarizeOutput;
 pub use response::MemorySummarizeResponse;

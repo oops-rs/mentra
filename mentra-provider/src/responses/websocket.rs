@@ -31,8 +31,8 @@ use crate::ProviderId;
 use crate::ReasoningFormat;
 use crate::ReasoningProvenance;
 use crate::ResponseHeaders;
-use crate::error::retry_after_from_header_value;
-use crate::error::retry_after_from_headers;
+use crate::error::http_response::retry_after_from_header_value;
+use crate::error::http_response::retry_after_from_headers;
 
 use super::SharedTurnState;
 use super::sse::StreamState;

@@ -95,7 +95,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use futures_util::future::BoxFuture;
+use std::pin::Pin;
 
 use crate::definition::{ProviderDefinition, WireApi};
 use crate::error::ProviderError;
@@ -202,6 +202,8 @@ impl fmt::Display for GatewayRingEvent {
 }
 
 type Observer = Arc<dyn Fn(GatewayRingEvent) + Send + Sync>;
+
+type MemberCall<'a, T> = Pin<Box<dyn Future<Output = Result<T, MemberFailure>> + Send + 'a>>;
 
 struct Member {
     provider: Arc<dyn Provider>,
@@ -404,7 +406,7 @@ impl GatewayRing {
     async fn with_rotation<A, T>(
         &self,
         arg: A,
-        op: impl for<'a> Fn(&'a dyn Provider, &'a A) -> BoxFuture<'a, Result<T, MemberFailure>>,
+        op: impl for<'a> Fn(&'a dyn Provider, &'a A) -> MemberCall<'a, T>,
     ) -> Result<T, ProviderError>
     where
         A: Sync,

@@ -512,6 +512,7 @@ mod tests {
             .expect("delegated session factory");
     }
 
+    #[cfg(feature = "http-providers")]
     #[test]
     fn each_concrete_provider_preserves_its_definition_in_a_fresh_scope() {
         let mut anthropic_definition = crate::anthropic::definition();

@@ -13,12 +13,9 @@
 //! host asked for.
 
 use serde::Serialize;
-use serde_json::{Map, Value};
+use serde_json::Value;
 
-use crate::ProviderError;
-
-/// Top-level JSON fields merged into each request body.
-pub type RequestFields = Map<String, Value>;
+use crate::{ProviderError, RequestFields};
 
 /// Serializes `body` and adds `fields` to it.
 ///
