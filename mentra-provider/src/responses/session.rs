@@ -2436,8 +2436,7 @@ data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"model\"
         let error = session
             .stream_response(request)
             .await
-            .err()
-            .expect("a transport that was not compiled in cannot stream");
+            .expect_err("a transport that was not compiled in cannot stream");
 
         assert!(
             matches!(error, ProviderError::UnsupportedCapability(_)),

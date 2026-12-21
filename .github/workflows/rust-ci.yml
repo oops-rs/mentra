@@ -126,7 +126,9 @@ jobs:
 
       - name: Test HTTP without compression or WebSocket
         if: contains(matrix.features, 'http-providers')
-        run: cargo test -p mentra-provider --no-default-features --features http-providers
+        run: |
+          cargo clippy -p mentra-provider --no-default-features --features http-providers --all-targets -- -D warnings
+          cargo test -p mentra-provider --no-default-features --features http-providers
 
   docs:
     name: Documentation
