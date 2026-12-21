@@ -133,7 +133,12 @@ pub(super) fn task_intrinsic_descriptor(tool: TaskIntrinsicTool) -> RuntimeToolD
         input_schema,
         capabilities: vec![ToolCapability::TaskMutation],
         side_effect_level: ToolSideEffectLevel::LocalState,
-        durability: ToolDurability::Persistent,
+        durability: match tool {
+            TaskIntrinsicTool::Get | TaskIntrinsicTool::List => ToolDurability::ReplaySafe,
+            TaskIntrinsicTool::Create | TaskIntrinsicTool::Update | TaskIntrinsicTool::Claim => {
+                ToolDurability::Persistent
+            }
+        },
         execution_category: ToolExecutionCategory::ExclusivePersistentMutation,
         approval_category: ToolApprovalCategory::Default,
     })

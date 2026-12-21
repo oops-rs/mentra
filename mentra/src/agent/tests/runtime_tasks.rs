@@ -310,10 +310,10 @@ async fn task_reminder_is_injected_after_three_rounds_without_task_tools() {
 }
 
 #[tokio::test]
-async fn task_state_rolls_back_when_run_fails() {
+async fn a_published_task_survives_failure_and_cannot_be_created_twice_by_resume() {
     let model = model_info("model", BuiltinProvider::Anthropic);
-    let tasks_dir = temp_tasks_dir("rollback");
-    let store = temp_store("rollback");
+    let tasks_dir = temp_tasks_dir("published-task");
+    let store = temp_store("published-task");
     let provider = ScriptedProvider::new(
         BuiltinProvider::Anthropic,
         vec![model.clone()],
@@ -327,6 +327,7 @@ async fn task_state_rolls_back_when_run_fails() {
                 }],
                 ProviderError::MalformedStream("boom".to_string()),
             ),
+            text_stream("checked"),
         ],
     );
 
@@ -346,14 +347,20 @@ async fn task_state_rolls_back_when_run_fails() {
         .await;
 
     assert!(result.is_err());
-    assert!(agent.history().is_empty());
-    assert!(agent.watch_snapshot().borrow().tasks.is_empty());
-    assert!(
-        store
-            .load_tasks(tasks_dir.as_path())
-            .expect("load rolled-back tasks")
-            .is_empty()
-    );
+    assert!(agent.has_interrupted_turn());
+    let published = store.load_tasks(&tasks_dir).unwrap();
+    assert_eq!(published.len(), 1);
+    assert_eq!(published[0].subject, "Plan work");
+    assert_eq!(agent.watch_snapshot().borrow().tasks, published);
+    assert!(matches!(
+        agent.resume().await,
+        Err(crate::runtime::RuntimeError::NoResumableTurn)
+    ));
+    agent
+        .continue_interrupted(Default::default())
+        .await
+        .unwrap();
+    assert_eq!(store.load_tasks(&tasks_dir).unwrap(), published);
 }
 
 #[tokio::test]

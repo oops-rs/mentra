@@ -77,8 +77,6 @@ struct TranscriptShape {
 struct RunFile {
     run_id: String,
     assistant_committed: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    child_dispatch_started: bool,
     baseline: RunBaseline<TranscriptShape>,
     #[serde(default, skip_serializing_if = "ContextViews::is_empty")]
     staged_views: ContextViews,
@@ -530,7 +528,6 @@ fn decompose_memory(memory: &AgentMemoryState) -> StateFile {
         run: memory.run.as_ref().map(|run| RunFile {
             run_id: run.run_id.clone(),
             assistant_committed: run.assistant_committed,
-            child_dispatch_started: run.child_dispatch_started,
             baseline: match &run.baseline {
                 RunBaseline::Leaf(id) => RunBaseline::Leaf(id.clone()),
                 RunBaseline::Snapshot(tree) => RunBaseline::Snapshot(shape_of(tree)),
@@ -564,7 +561,6 @@ fn compose_memory(
                     },
                     staged_views: run.staged_views,
                     assistant_committed: run.assistant_committed,
-                    child_dispatch_started: run.child_dispatch_started,
                 })
             })
             .transpose()?,

@@ -40,6 +40,9 @@ pub enum ToolDurability {
     #[default]
     Ephemeral,
     Persistent,
+    /// The handler may safely run again if a later step fails. Other
+    /// handlers protect committed work from rollback once dispatched.
+    /// Nested composition still preserves its child dispatch journal.
     ReplaySafe,
 }
 

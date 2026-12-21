@@ -132,6 +132,10 @@ pub struct Agent {
 struct ActiveRun {
     id: String,
     requests: ModelRequests,
+    /// A live failure can roll back only while no unsafe-to-replay handler
+    /// has started. A crash always takes the conservative path from the
+    /// durable assistant commit, so this flag needs no second disk write.
+    preserve_dispatch: bool,
     summaries: Vec<crate::memory::MemoryRecord>,
 }
 
@@ -635,10 +639,20 @@ impl Agent {
         self.memory.reserve_tools(count)
     }
 
+    pub(crate) fn protect_dispatch(&mut self) {
+        self.current_run
+            .as_mut()
+            .expect("tool dispatch requires an active run")
+            .preserve_dispatch = true;
+    }
+
     pub(crate) fn start_child_tool_call(
         &mut self,
         item: TranscriptItem,
     ) -> Result<(), RuntimeError> {
+        // A partially evaluated composition cannot be restarted from
+        // its parent input even if the parent itself opted into replay.
+        self.protect_dispatch();
         self.memory.start_child_tool_call(item)
     }
 

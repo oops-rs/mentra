@@ -414,13 +414,24 @@ impl ToolRuntime {
         agent.update_run_state("executing_tool", None)
     }
 
-    fn emit_tool_runtime_started(&self, call: &ToolCall) -> Result<(), RuntimeError> {
+    fn begin_dispatch(
+        &self,
+        agent: &mut Agent,
+        call: &ToolCall,
+        descriptor: &RuntimeToolDescriptor,
+    ) -> Result<(), RuntimeError> {
         self.runtime
             .emit_hook(RuntimeHookEvent::ToolExecutionStarted {
                 agent_id: self.agent_id.clone(),
                 tool_name: call.name.clone(),
                 tool_call_id: call.id.clone(),
-            })
+            })?;
+        // A refusal never dispatches. Once this point is reached, the host
+        // must opt into replay explicitly, on either scheduling lane.
+        if descriptor.durability != crate::tool::ToolDurability::ReplaySafe {
+            agent.protect_dispatch();
+        }
+        Ok(())
     }
 
     fn emit_tool_runtime_finished(
@@ -1343,7 +1354,7 @@ impl ToolRuntime {
             } = admitted;
 
             check_before_child_handler(options, is_child).await?;
-            if let Err(error) = self.emit_tool_runtime_started(&call) {
+            if let Err(error) = self.begin_dispatch(agent, &call, &descriptor) {
                 let result = self.blocked_tool_result(&call, error);
                 let execution = self.completed_execution(
                     agent,
@@ -1489,7 +1500,7 @@ impl ToolRuntime {
         } = admitted;
 
         check_before_child_handler(options, parent.is_some()).await?;
-        if let Err(error) = self.emit_tool_runtime_started(&call) {
+        if let Err(error) = self.begin_dispatch(agent, &call, &descriptor) {
             let result = self.blocked_tool_result(&call, error);
             return Ok(self.completed_execution(
                 agent,

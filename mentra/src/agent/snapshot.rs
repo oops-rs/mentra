@@ -106,6 +106,7 @@ impl Agent {
         let run_id = self.runtime.store().start_run(&self.id)?;
         self.current_run = Some(ActiveRun {
             requests: super::ModelRequests::new(model_budget),
+            preserve_dispatch: false,
             id: run_id.clone(),
             summaries: Vec::new(),
         });

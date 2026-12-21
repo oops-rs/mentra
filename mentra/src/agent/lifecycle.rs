@@ -62,8 +62,8 @@ impl Agent {
     /// Replays the most recent failed or interrupted user turn with explicit
     /// execution options.
     ///
-    /// Only a turn that committed nothing the model said is replayable: one
-    /// interrupted after its tool calls ran is continued with
+    /// A failed turn can roll back if every dispatched tool was replay-safe.
+    /// Once a non-replayable handler starts, an interruption is continued with
     /// [`continue_interrupted`](Self::continue_interrupted) instead, and this
     /// returns [`RuntimeError::NoResumableTurn`] for it.
     pub async fn resume_with_options(
@@ -168,7 +168,11 @@ impl Agent {
             }
             Err(error) => {
                 self.idle_requested = false;
-                if self.memory.has_open_child_dispatch() {
+                if self
+                    .current_run
+                    .as_ref()
+                    .is_some_and(|run| run.preserve_dispatch)
+                {
                     self.recover_committed_run()?;
                 } else {
                     self.requeue_inflight_steering();

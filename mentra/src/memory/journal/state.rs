@@ -70,8 +70,6 @@ pub struct RunMemoryState {
     #[serde(default, skip_serializing_if = "ContextViews::is_empty")]
     pub(crate) staged_views: ContextViews,
     pub assistant_committed: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub child_dispatch_started: bool,
 }
 
 /// New runs store the previous leaf (null for the empty path). Before
@@ -98,7 +96,6 @@ impl RunMemoryState {
             baseline: RunBaseline::Leaf(source.leaf().cloned()),
             staged_views: Default::default(),
             assistant_committed: false,
-            child_dispatch_started: false,
         }
     }
 }

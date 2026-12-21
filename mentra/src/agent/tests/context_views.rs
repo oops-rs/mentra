@@ -253,6 +253,7 @@ async fn rolled_back_summaries_are_never_published_or_recalled() {
         .unwrap();
     mock.runtime().register_tool(tool_fn(
         ToolSpec::builder("measure")
+            .durability(crate::tool::ToolDurability::ReplaySafe)
             .description("mock tool")
             .input_schema(json!({"type":"object","properties":{}}))
             .build(),

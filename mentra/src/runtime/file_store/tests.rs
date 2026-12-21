@@ -171,7 +171,6 @@ fn a_legacy_run_baseline_round_trips_and_rolls_back_identically() {
             run_id: "run-1".to_string(),
             baseline: RunBaseline::Snapshot(baseline.clone()),
             assistant_committed: false,
-            child_dispatch_started: false,
             staged_views: Default::default(),
         }),
         revision: 9,

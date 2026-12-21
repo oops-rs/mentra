@@ -138,7 +138,7 @@ impl ToolExecutor for Leaf {
         _ctx: ToolContext<'_>,
         input: Value,
     ) -> Result<ToolOutput, String> {
-        assert!(self.spec.terminal, "ordinary leaves use the parallel lane");
+        assert!(self.spec.terminal || !self.spec.execution_category.allows_parallel());
         self.inputs.lock().unwrap().push(input);
         Ok(self.output.clone())
     }
@@ -954,5 +954,105 @@ impl ToolExecutor for Exclusive {
         _input: Value,
     ) -> Result<ToolOutput, String> {
         Ok(ToolOutput::text("alone"))
+    }
+}
+
+#[tokio::test]
+async fn dispatched_effects_survive_failure_and_reopen_on_both_lanes() {
+    for lane in [
+        ToolExecutionCategory::ExclusiveLocalMutation,
+        ToolExecutionCategory::ReadOnlyParallel,
+    ] {
+        let store = temp_store("dispatch-recovery");
+        let provider = provider(vec![
+            tool_use_stream(MODEL, "effect-id", "effect", "{}"),
+            text_stream(MODEL, "checked"),
+        ]);
+        let mut leaf = Leaf::new("effect", ToolOutput::text("applied once"));
+        leaf.spec.execution_category = lane;
+        let invocations = leaf.inputs.clone();
+        let runtime = Runtime::empty_builder()
+            .with_store(store)
+            .with_provider_instance(provider.clone())
+            .with_tool(leaf)
+            .build()
+            .unwrap();
+        let mut agent = runtime
+            .spawn("agent", model_info(MODEL, BuiltinProvider::Anthropic))
+            .unwrap();
+        let id = agent.id().to_owned();
+        let outcome = agent
+            .run(
+                vec![ContentBlock::text("apply")],
+                RunOptions {
+                    model_budget: Some(1),
+                    ..Default::default()
+                },
+            )
+            .await;
+        assert!(matches!(outcome, Err(RuntimeError::ModelBudgetExceeded(1))));
+        assert_eq!(invocations.lock().unwrap().len(), 1);
+        assert!(agent.has_interrupted_turn(), "{lane:?}");
+        let charged = agent.turn_accounting().unwrap().unwrap();
+        assert_eq!(charged.tool_charges, 1);
+        drop(agent);
+
+        let mut resumed = runtime.resume_agent(&id).unwrap();
+        assert_eq!(
+            result(&resumed, "effect-id").content.to_display_string(),
+            "applied once"
+        );
+        assert!(matches!(
+            resumed.resume().await,
+            Err(RuntimeError::NoResumableTurn)
+        ));
+        resumed
+            .continue_interrupted(RunOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(invocations.lock().unwrap().len(), 1);
+        assert_eq!(provider.recorded_requests().await.len(), 2);
+        assert_eq!(resumed.turn_accounting().unwrap(), Some(charged));
+    }
+}
+
+#[tokio::test]
+async fn replay_safe_and_refused_calls_can_still_roll_back() {
+    for name in ["safe", "denied"] {
+        let mut leaf = Leaf::new(name, ToolOutput::text("read"));
+        if name == "safe" {
+            leaf.spec.durability = crate::tool::ToolDurability::ReplaySafe;
+        }
+        let invocations = leaf.inputs.clone();
+        let runtime = Runtime::empty_builder()
+            .with_store(crate::runtime::VolatileRuntimeStore::new())
+            .with_provider_instance(provider(vec![
+                tool_use_stream(MODEL, "one", name, "{}"),
+                text_stream(MODEL, "retried"),
+            ]))
+            .with_tool_authorizer(Authorizer(Arc::default()))
+            .with_tool(leaf)
+            .build()
+            .unwrap();
+        let mut agent = runtime
+            .spawn("agent", model_info(MODEL, BuiltinProvider::Anthropic))
+            .unwrap();
+        let outcome = agent
+            .run(
+                vec![ContentBlock::text("read")],
+                RunOptions {
+                    model_budget: Some(1),
+                    ..Default::default()
+                },
+            )
+            .await;
+        assert!(matches!(outcome, Err(RuntimeError::ModelBudgetExceeded(1))));
+        assert_eq!(
+            invocations.lock().unwrap().len(),
+            usize::from(name == "safe")
+        );
+        assert!(agent.history().is_empty());
+        assert!(!agent.has_interrupted_turn());
+        assert_eq!(agent.resume().await.unwrap().text(), "retried");
     }
 }

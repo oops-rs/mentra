@@ -31,7 +31,6 @@ fn crash_mid_tool_round(store: &VolatileRuntimeStore, agent_id: &str) {
         run_id: "run-crashed".to_string(),
         baseline,
         assistant_committed: true,
-        child_dispatch_started: false,
         staged_views: Default::default(),
     });
     store.save_agent_memory(agent_id, &memory).unwrap();
