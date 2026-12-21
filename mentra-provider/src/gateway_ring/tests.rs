@@ -113,6 +113,14 @@ fn clone_error(error: &ProviderError) -> ProviderError {
 
 #[async_trait]
 impl Provider for ScriptedMember {
+    fn descriptor(&self) -> crate::ProviderDescriptor {
+        self.definition.descriptor()
+    }
+
+    fn capabilities(&self) -> crate::ProviderCapabilities {
+        self.definition.capabilities
+    }
+
     async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {
         self.answer()?;
         Ok(vec![ModelInfo::new("test-model", "gateway")])
@@ -544,6 +552,14 @@ impl StreamingMember {
 
 #[async_trait]
 impl Provider for StreamingMember {
+    fn descriptor(&self) -> crate::ProviderDescriptor {
+        self.definition.descriptor()
+    }
+
+    fn capabilities(&self) -> crate::ProviderCapabilities {
+        self.definition.capabilities
+    }
+
     async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {
         Ok(Vec::new())
     }

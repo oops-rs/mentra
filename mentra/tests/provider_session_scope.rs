@@ -377,7 +377,7 @@ fn registered_provider_and_provider_core_scope_both_cross_the_facade() {
         .expect("provider-core mints a scope");
     let runtime = Runtime::empty_builder()
         .with_store(VolatileRuntimeStore::new())
-        .with_registered_provider(core_scope)
+        .with_provider_instance(core_scope)
         .build()
         .expect("provider-core scope registers");
 

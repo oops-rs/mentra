@@ -141,6 +141,8 @@ pub struct ProviderCapabilities {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum WireApi {
+    /// A host-defined adapter with no built-in wire protocol.
+    Custom,
     #[default]
     Responses,
     AnthropicMessages,
@@ -153,6 +155,7 @@ pub enum WireApi {
 impl Display for WireApi {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let value = match self {
+            Self::Custom => "custom",
             Self::Responses => "responses",
             Self::AnthropicMessages => "anthropic_messages",
             Self::GeminiGenerateContent => "gemini_generate_content",
@@ -201,8 +204,12 @@ fn default_websocket_connect_timeout() -> Duration {
 
 impl ProviderDefinition {
     pub fn new(id: impl Into<ProviderId>) -> Self {
+        Self::from_descriptor(ProviderDescriptor::new(id))
+    }
+
+    pub(crate) fn from_descriptor(descriptor: ProviderDescriptor) -> Self {
         Self {
-            descriptor: ProviderDescriptor::new(id),
+            descriptor,
             wire_api: WireApi::default(),
             auth_scheme: crate::AuthScheme::default(),
             capabilities: ProviderCapabilities {

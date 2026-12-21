@@ -112,7 +112,7 @@ definition.descriptor.display_name = Some("xipe".to_string());
 definition.base_url = Some("https://chatgpt.com/backend-api/codex".to_string());
 
 let runtime = Runtime::builder()
-    .with_registered_provider(mentra::provider_core::responses::ResponsesProvider::new(
+    .with_provider_instance(mentra::provider_core::responses::ResponsesProvider::new(
         definition,
         mentra::provider_core::StaticCredentialSource::new(std::env::var("XIPE_TOKEN")?),
     ))

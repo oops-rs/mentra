@@ -76,6 +76,10 @@ fn strip<'a>(model: Cow<'a, str>, prefix: &str) -> Cow<'a, str> {
 
 #[async_trait]
 impl Provider for StripModelPrefix {
+    fn capabilities(&self) -> crate::ProviderCapabilities {
+        self.inner.capabilities()
+    }
+
     async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {
         self.inner.list_models().await
     }

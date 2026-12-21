@@ -27,6 +27,14 @@ impl Recorder {
 
 #[async_trait]
 impl Provider for Recorder {
+    fn descriptor(&self) -> crate::ProviderDescriptor {
+        self.definition().descriptor()
+    }
+
+    fn capabilities(&self) -> crate::ProviderCapabilities {
+        self.definition().capabilities
+    }
+
     async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {
         Ok(Vec::new())
     }

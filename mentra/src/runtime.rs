@@ -1047,21 +1047,6 @@ impl Runtime {
             .register_provider_instance(provider);
     }
 
-    /// Registers a provider-core instance built from `mentra::provider_core`.
-    ///
-    /// Use this when you want Mentra's runtime with a customized provider
-    /// definition, such as a custom OpenAI-compatible or Anthropic-compatible
-    /// base URL.
-    pub fn register_registered_provider<P>(&mut self, provider: P)
-    where
-        P: mentra_provider::Provider + 'static,
-    {
-        self.provider_registry
-            .write()
-            .expect("provider registry poisoned")
-            .register_registered_provider(provider);
-    }
-
     /// Lists models for a specific provider, or the default provider when omitted.
     pub async fn list_models(
         &self,

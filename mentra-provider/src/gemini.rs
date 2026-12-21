@@ -179,6 +179,21 @@ impl<C> Provider for GeminiProvider<C>
 where
     C: CredentialSource + 'static,
 {
+    fn descriptor(&self) -> crate::ProviderDescriptor {
+        self.definition.descriptor()
+    }
+
+    fn capabilities(&self) -> crate::ProviderCapabilities {
+        self.definition.capabilities
+    }
+
+    async fn stream(
+        &self,
+        request: crate::Request<'_>,
+    ) -> Result<crate::ProviderEventStream, ProviderError> {
+        ProviderSession::stream(self, request).await
+    }
+
     async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {
         let mut models = Vec::new();
         let mut page_token = None::<String>;

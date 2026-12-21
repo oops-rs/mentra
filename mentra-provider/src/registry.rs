@@ -2,9 +2,9 @@ use async_trait::async_trait;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::definition::ProviderDefinition;
 use crate::definition::ProviderDescriptor;
 use crate::definition::ProviderId;
+use crate::definition::{ProviderCapabilities, ProviderDefinition, WireApi};
 use crate::error::ProviderError;
 use crate::model::ModelInfo;
 use crate::request::CompactionRequest;
@@ -47,14 +47,37 @@ pub trait ProviderSession: Send + Sync {
 /// Transport-neutral provider registration interface.
 #[async_trait]
 pub trait Provider: Send + Sync {
+    /// Stable identity of this provider, including a custom one with
+    /// no relationship to any built-in transport.
+    fn descriptor(&self) -> ProviderDescriptor;
+
+    fn capabilities(&self) -> ProviderCapabilities {
+        ProviderCapabilities::default()
+    }
+
+    /// Descriptive configuration. Custom providers have no implied wire
+    /// format, credentials or endpoint.
+    fn definition(&self) -> ProviderDefinition {
+        let descriptor = self.descriptor();
+        ProviderDefinition {
+            wire_api: WireApi::Custom,
+            capabilities: self.capabilities(),
+            ..ProviderDefinition::from_descriptor(descriptor)
+        }
+    }
+
     async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError>;
 
-    async fn create_session(&self) -> Result<Box<dyn ProviderSession>, ProviderError>;
+    /// The common execution entry point. A provider can be implemented
+    /// directly or use its own stateful session to serve a request.
+    async fn stream(&self, request: Request<'_>) -> Result<ProviderEventStream, ProviderError>;
 
-    fn definition(&self) -> ProviderDefinition;
-
-    fn descriptor(&self) -> ProviderDescriptor {
-        self.definition().descriptor
+    /// Open an explicit lower-level session when the adapter supports it.
+    /// Direct streaming providers do not have to allocate a session per call.
+    async fn create_session(&self) -> Result<Box<dyn ProviderSession>, ProviderError> {
+        Err(ProviderError::UnsupportedCapability(
+            "provider_session".into(),
+        ))
     }
 
     /// Returns the same configured provider with an independent session scope.
@@ -91,10 +114,6 @@ pub trait Provider: Send + Sync {
         Err(ProviderError::UnsupportedCapability(
             "fresh_conversation_scope".to_string(),
         ))
-    }
-
-    async fn stream(&self, request: Request<'_>) -> Result<ProviderEventStream, ProviderError> {
-        self.create_session().await?.stream(request).await
     }
 
     async fn send(&self, request: Request<'_>) -> Result<Response, ProviderError> {
@@ -140,54 +159,81 @@ impl ProviderSessionScope {
             inner: Arc::new(provider),
         }
     }
+
+    /// Take the existing shared provider without an additional allocation.
+    pub fn into_provider(self) -> Arc<dyn Provider> {
+        self.inner
+    }
+}
+
+// Only these pointer types forward the interface. Wrapping a provider
+// must preserve its overrides, including compact, send and scope creation.
+trait SharedProvider: Send + Sync {
+    fn shared(&self) -> &dyn Provider;
+}
+
+impl SharedProvider for ProviderSessionScope {
+    fn shared(&self) -> &dyn Provider {
+        self.inner.as_ref()
+    }
+}
+
+impl SharedProvider for Arc<dyn Provider> {
+    fn shared(&self) -> &dyn Provider {
+        self.as_ref()
+    }
 }
 
 #[async_trait]
-impl Provider for ProviderSessionScope {
+impl<P: SharedProvider> Provider for P {
+    fn capabilities(&self) -> ProviderCapabilities {
+        self.shared().capabilities()
+    }
+
     async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {
-        self.inner.list_models().await
+        self.shared().list_models().await
     }
 
     async fn create_session(&self) -> Result<Box<dyn ProviderSession>, ProviderError> {
-        self.inner.create_session().await
+        self.shared().create_session().await
     }
 
     fn definition(&self) -> ProviderDefinition {
-        self.inner.definition()
+        self.shared().definition()
     }
 
     fn descriptor(&self) -> ProviderDescriptor {
-        self.inner.descriptor()
+        self.shared().descriptor()
     }
 
     fn fresh_session_scope(&self) -> Result<ProviderSessionScope, ProviderError> {
-        self.inner.fresh_session_scope()
+        self.shared().fresh_session_scope()
     }
 
     fn fresh_conversation_scope(&self) -> Result<ProviderSessionScope, ProviderError> {
-        self.inner.fresh_conversation_scope()
+        self.shared().fresh_conversation_scope()
     }
 
     async fn stream(&self, request: Request<'_>) -> Result<ProviderEventStream, ProviderError> {
-        self.inner.stream(request).await
+        self.shared().stream(request).await
     }
 
     async fn send(&self, request: Request<'_>) -> Result<Response, ProviderError> {
-        self.inner.send(request).await
+        self.shared().send(request).await
     }
 
     async fn compact(
         &self,
         request: CompactionRequest<'_>,
     ) -> Result<CompactionResponse, ProviderError> {
-        self.inner.compact(request).await
+        self.shared().compact(request).await
     }
 
     async fn summarize_memories(
         &self,
         request: MemorySummarizeRequest<'_>,
     ) -> Result<MemorySummarizeResponse, ProviderError> {
-        self.inner.summarize_memories(request).await
+        self.shared().summarize_memories(request).await
     }
 }
 
@@ -202,8 +248,7 @@ impl ProviderRegistry {
     where
         P: Provider + 'static,
     {
-        let definition = provider.definition();
-        let id = definition.descriptor.id.clone();
+        let id = provider.descriptor().id;
 
         if self.default_provider.is_none() {
             self.default_provider = Some(id.clone());
@@ -265,6 +310,14 @@ mod tests {
 
     #[async_trait]
     impl Provider for TestProvider {
+        fn descriptor(&self) -> ProviderDescriptor {
+            self.definition.descriptor()
+        }
+
+        async fn stream(&self, request: Request<'_>) -> Result<ProviderEventStream, ProviderError> {
+            self.create_session().await?.stream(request).await
+        }
+
         async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {
             Ok(self.models.clone())
         }
@@ -280,6 +333,10 @@ mod tests {
 
     #[async_trait]
     impl Provider for RefreshableProvider {
+        async fn stream(&self, request: Request<'_>) -> Result<ProviderEventStream, ProviderError> {
+            self.create_session().await?.stream(request).await
+        }
+
         async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {
             Ok(self.models.clone())
         }

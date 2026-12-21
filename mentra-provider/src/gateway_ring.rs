@@ -510,6 +510,14 @@ fn ring_definition(first: ProviderDefinition, members: &[Member]) -> ProviderDef
 
 #[async_trait]
 impl Provider for GatewayRing {
+    fn descriptor(&self) -> crate::ProviderDescriptor {
+        self.definition.descriptor()
+    }
+
+    fn capabilities(&self) -> crate::ProviderCapabilities {
+        self.definition.capabilities
+    }
+
     async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {
         self.with_rotation((), |member, ()| {
             Box::pin(async move { Ok(member.list_models().await?) })
@@ -582,7 +590,7 @@ fn default_first_event_timeout(definition: &ProviderDefinition) -> Option<Durati
         WireApi::Responses | WireApi::AnthropicMessages => {
             Some(GatewayRing::DEFAULT_FIRST_EVENT_TIMEOUT.min(definition.stream_idle_timeout))
         }
-        WireApi::OpenAiChatCompletions | WireApi::GeminiGenerateContent => None,
+        WireApi::OpenAiChatCompletions | WireApi::GeminiGenerateContent | WireApi::Custom => None,
     }
 }
 

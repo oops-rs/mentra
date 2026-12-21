@@ -57,199 +57,7 @@ pub use mentra_provider::WireApi;
 pub use mentra_provider::collect_response_from_stream;
 pub use mentra_provider::provider_event_stream_from_response;
 
-/// Transport-neutral interface implemented by model providers.
-#[async_trait]
-pub trait Provider: Send + Sync {
-    /// Returns identifying metadata for the provider instance.
-    fn descriptor(&self) -> ProviderDescriptor;
-
-    /// Returns feature flags supported by this provider instance.
-    fn capabilities(&self) -> ProviderCapabilities {
-        ProviderCapabilities::default()
-    }
-
-    /// Returns the same configured provider with an independent session scope.
-    ///
-    /// Scope creation is synchronous and local: it must not connect to the
-    /// provider or perform other network I/O. Ordinary clones of the returned
-    /// value share that one scope; calling this method again creates an
-    /// independent one with the same descriptor identity.
-    ///
-    /// Custom providers remain valid for one-shot runtimes without implementing
-    /// this method. They report the capability as unsupported until they can
-    /// separate reusable configuration from provider-owned session state.
-    fn fresh_session_scope(&self) -> Result<ProviderSessionScope, ProviderError> {
-        Err(ProviderError::UnsupportedCapability(
-            "fresh_session_scope".to_string(),
-        ))
-    }
-
-    /// Returns the same configured provider with an independent conversation,
-    /// still sharing this one's transport.
-    ///
-    /// The narrower half of [`fresh_session_scope`](Self::fresh_session_scope),
-    /// under the same rules. It separates what answers questions about one
-    /// exchange — where its response chain is, which turn the endpoint routed
-    /// it to — and keeps what describes the endpoint, including any cached
-    /// connection. The runtime mints one of these per agent, so two agents
-    /// never read each other's chain and still share one warm socket.
-    ///
-    /// Custom providers remain valid without implementing this method; they
-    /// report the capability as unsupported and the runtime keeps the scope it
-    /// already had.
-    fn fresh_conversation_scope(&self) -> Result<ProviderSessionScope, ProviderError> {
-        Err(ProviderError::UnsupportedCapability(
-            "fresh_conversation_scope".to_string(),
-        ))
-    }
-
-    /// Lists models available from the provider.
-    async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError>;
-
-    /// Streams a model response for the given request.
-    async fn stream(&self, request: Request<'_>) -> Result<ProviderEventStream, ProviderError>;
-
-    /// Sends a request and collects the full response in memory.
-    async fn send(&self, request: Request<'_>) -> Result<Response, ProviderError> {
-        collect_response_from_stream(self.stream(request).await?).await
-    }
-
-    /// Compacts transcript history using a provider-native endpoint when supported.
-    async fn compact(
-        &self,
-        _request: CompactionRequest<'_>,
-    ) -> Result<CompactionResponse, ProviderError> {
-        Err(ProviderError::UnsupportedCapability(
-            "history_compaction".to_string(),
-        ))
-    }
-
-    /// Summarizes raw trace memories using a provider-native implementation when supported.
-    async fn summarize_memories(
-        &self,
-        _request: MemorySummarizeRequest<'_>,
-    ) -> Result<MemorySummarizeResponse, ProviderError> {
-        Err(ProviderError::UnsupportedCapability(
-            "memory_summarization".to_string(),
-        ))
-    }
-}
-
-/// One high-level provider bound to one provider-owned session-state scope.
-///
-/// Cloning this value deliberately shares the current scope. Use
-/// [`Provider::fresh_session_scope`] to retain provider configuration while
-/// allocating independent turn, response-chain, connection, and in-flight
-/// state. Neither operation implicitly opens or warms a connection.
-#[derive(Clone)]
-pub struct ProviderSessionScope {
-    inner: Arc<dyn Provider>,
-}
-
-impl ProviderSessionScope {
-    /// Wraps a provider whose current session state is the scope to share.
-    pub fn new<P>(provider: P) -> Self
-    where
-        P: Provider + 'static,
-    {
-        Self {
-            inner: Arc::new(provider),
-        }
-    }
-}
-
-#[async_trait]
-impl Provider for ProviderSessionScope {
-    fn descriptor(&self) -> ProviderDescriptor {
-        self.inner.descriptor()
-    }
-
-    fn capabilities(&self) -> ProviderCapabilities {
-        self.inner.capabilities()
-    }
-
-    fn fresh_session_scope(&self) -> Result<ProviderSessionScope, ProviderError> {
-        self.inner.fresh_session_scope()
-    }
-
-    fn fresh_conversation_scope(&self) -> Result<ProviderSessionScope, ProviderError> {
-        self.inner.fresh_conversation_scope()
-    }
-
-    async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {
-        self.inner.list_models().await
-    }
-
-    async fn stream(&self, request: Request<'_>) -> Result<ProviderEventStream, ProviderError> {
-        self.inner.stream(request).await
-    }
-
-    async fn send(&self, request: Request<'_>) -> Result<Response, ProviderError> {
-        self.inner.send(request).await
-    }
-
-    async fn compact(
-        &self,
-        request: CompactionRequest<'_>,
-    ) -> Result<CompactionResponse, ProviderError> {
-        self.inner.compact(request).await
-    }
-
-    async fn summarize_memories(
-        &self,
-        request: MemorySummarizeRequest<'_>,
-    ) -> Result<MemorySummarizeResponse, ProviderError> {
-        self.inner.summarize_memories(request).await
-    }
-}
-
-/// Forwards to the provider behind the pointer, so an `Arc<dyn Provider>` —
-/// what the builtin provider constructors hand back — can be passed straight to
-/// the generic `P: Provider` entry points.
-#[async_trait]
-impl Provider for Arc<dyn Provider> {
-    fn descriptor(&self) -> ProviderDescriptor {
-        (**self).descriptor()
-    }
-
-    fn capabilities(&self) -> ProviderCapabilities {
-        (**self).capabilities()
-    }
-
-    fn fresh_session_scope(&self) -> Result<ProviderSessionScope, ProviderError> {
-        (**self).fresh_session_scope()
-    }
-
-    fn fresh_conversation_scope(&self) -> Result<ProviderSessionScope, ProviderError> {
-        (**self).fresh_conversation_scope()
-    }
-
-    async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {
-        (**self).list_models().await
-    }
-
-    async fn stream(&self, request: Request<'_>) -> Result<ProviderEventStream, ProviderError> {
-        (**self).stream(request).await
-    }
-
-    async fn send(&self, request: Request<'_>) -> Result<Response, ProviderError> {
-        (**self).send(request).await
-    }
-
-    async fn compact(
-        &self,
-        request: CompactionRequest<'_>,
-    ) -> Result<CompactionResponse, ProviderError> {
-        (**self).compact(request).await
-    }
-
-    async fn summarize_memories(
-        &self,
-        request: MemorySummarizeRequest<'_>,
-    ) -> Result<MemorySummarizeResponse, ProviderError> {
-        (**self).summarize_memories(request).await
-    }
-}
+pub use mentra_provider::{Provider, ProviderSession, ProviderSessionScope};
 
 #[derive(Default)]
 pub struct ProviderRegistry {
@@ -330,20 +138,6 @@ impl ProviderRegistry {
         }
 
         self.providers.insert(id, Arc::new(provider));
-    }
-
-    pub(crate) fn register_registered_provider<P>(&mut self, provider: P)
-    where
-        P: mentra_provider::Provider + 'static,
-    {
-        let descriptor = provider.descriptor();
-        let id = descriptor.id;
-
-        if self.default_provider.is_none() {
-            self.default_provider = Some(id.clone());
-        }
-
-        self.providers.insert(id, shared_provider(provider));
     }
 
     /// Registers an already-shared provider, avoiding a second `Arc` around the
@@ -458,7 +252,7 @@ impl ProviderRegistry {
 /// which is true of every provider that does not chain.
 pub(crate) fn conversation_scoped(provider: Arc<dyn Provider>) -> Arc<dyn Provider> {
     match provider.fresh_conversation_scope() {
-        Ok(scope) => Arc::new(scope),
+        Ok(scope) => scope.into_provider(),
         Err(_) => provider,
     }
 }
@@ -507,13 +301,6 @@ pub(crate) fn select_responses_transport(
          select ResponsesTransport::HttpSse or register a provider that does \
          — answering over HTTP+SSE would return a transport nobody asked for"
     )))
-}
-
-fn shared_provider<P>(provider: P) -> Arc<dyn Provider>
-where
-    P: mentra_provider::Provider + 'static,
-{
-    Arc::new(SharedProviderProxy { inner: provider })
 }
 
 /// Builds a `ResponsesProvider` (with no credentials) for OpenAI-compatible
@@ -572,7 +359,7 @@ fn chat_completions_provider(
     definition.descriptor.description = Some(description.to_string());
 
     match credentials {
-        Some(api_key) => shared_provider(
+        Some(api_key) => Arc::new(
             mentra_provider::chat_completions::ChatCompletionsProvider::new(
                 definition,
                 mentra_provider::StaticCredentialSource::new(api_key),
@@ -580,7 +367,7 @@ fn chat_completions_provider(
         ),
         None => {
             definition.auth_scheme = mentra_provider::AuthScheme::None;
-            shared_provider(
+            Arc::new(
                 mentra_provider::chat_completions::ChatCompletionsProvider::new(
                     definition,
                     NoCredentialsSource,
@@ -602,67 +389,12 @@ impl mentra_provider::CredentialSource for NoCredentialsSource {
     }
 }
 
-struct SharedProviderProxy<P> {
-    inner: P,
-}
-
-#[async_trait]
-impl<P> Provider for SharedProviderProxy<P>
-where
-    P: mentra_provider::Provider + 'static,
-{
-    fn descriptor(&self) -> ProviderDescriptor {
-        self.inner.descriptor()
-    }
-
-    fn capabilities(&self) -> ProviderCapabilities {
-        self.inner.definition().capabilities
-    }
-
-    fn fresh_session_scope(&self) -> Result<ProviderSessionScope, ProviderError> {
-        let scope = mentra_provider::Provider::fresh_session_scope(&self.inner)?;
-        Ok(ProviderSessionScope::new(SharedProviderProxy {
-            inner: scope,
-        }))
-    }
-
-    fn fresh_conversation_scope(&self) -> Result<ProviderSessionScope, ProviderError> {
-        let scope = mentra_provider::Provider::fresh_conversation_scope(&self.inner)?;
-        Ok(ProviderSessionScope::new(SharedProviderProxy {
-            inner: scope,
-        }))
-    }
-
-    async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {
-        self.inner.list_models().await
-    }
-
-    async fn stream(&self, request: Request<'_>) -> Result<ProviderEventStream, ProviderError> {
-        self.inner.stream(request).await
-    }
-
-    async fn compact(
-        &self,
-        request: CompactionRequest<'_>,
-    ) -> Result<CompactionResponse, ProviderError> {
-        self.inner.compact(request).await
-    }
-
-    async fn summarize_memories(
-        &self,
-        request: MemorySummarizeRequest<'_>,
-    ) -> Result<MemorySummarizeResponse, ProviderError> {
-        self.inner.summarize_memories(request).await
-    }
-}
-
 pub mod openai {
     use std::sync::Arc;
 
     use async_trait::async_trait;
 
     use super::Provider;
-    use super::shared_provider;
 
     /// Supplies OpenAI API credentials on demand.
     #[async_trait]
@@ -672,7 +404,7 @@ pub mod openai {
 
     /// Builds the OpenAI provider from a static API key.
     pub fn provider(api_key: impl Into<String>) -> Arc<dyn Provider> {
-        shared_provider(mentra_provider::responses::openai(api_key))
+        Arc::new(mentra_provider::responses::openai(api_key))
     }
 
     /// Builds the OpenAI provider from a credential source resolved per request.
@@ -686,7 +418,7 @@ pub mod openai {
     pub fn with_shared_credential_source(
         source: Arc<dyn OpenAICredentialSource>,
     ) -> Arc<dyn Provider> {
-        shared_provider(mentra_provider::responses::openai_with_credential_source(
+        Arc::new(mentra_provider::responses::openai_with_credential_source(
             OpenAICredentialAdapter { source },
         ))
     }
@@ -720,11 +452,10 @@ pub mod openrouter {
     use std::sync::Arc;
 
     use super::Provider;
-    use super::shared_provider;
 
     /// Builds the OpenRouter provider from a static API key.
     pub fn provider(api_key: impl Into<String>) -> Arc<dyn Provider> {
-        shared_provider(mentra_provider::responses::openrouter(api_key))
+        Arc::new(mentra_provider::responses::openrouter(api_key))
     }
 }
 
@@ -732,11 +463,10 @@ pub mod anthropic {
     use std::sync::Arc;
 
     use super::Provider;
-    use super::shared_provider;
 
     /// Builds the Anthropic provider from a static API key.
     pub fn provider(api_key: impl Into<String>) -> Arc<dyn Provider> {
-        shared_provider(mentra_provider::anthropic::AnthropicProvider::new(api_key))
+        Arc::new(mentra_provider::anthropic::AnthropicProvider::new(api_key))
     }
 }
 
@@ -744,11 +474,10 @@ pub mod gemini {
     use std::sync::Arc;
 
     use super::Provider;
-    use super::shared_provider;
 
     /// Builds the Gemini provider from a static API key.
     pub fn provider(api_key: impl Into<String>) -> Arc<dyn Provider> {
-        shared_provider(mentra_provider::gemini::GeminiProvider::new(api_key))
+        Arc::new(mentra_provider::gemini::GeminiProvider::new(api_key))
     }
 }
 

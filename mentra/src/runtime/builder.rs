@@ -534,20 +534,6 @@ impl RuntimeBuilder {
         self
     }
 
-    /// Registers a provider-core instance built from `mentra::provider_core`.
-    ///
-    /// Use this when you want Mentra's runtime with a customized provider
-    /// definition, such as a custom OpenAI-compatible or Anthropic-compatible
-    /// base URL.
-    pub fn with_registered_provider<P>(mut self, provider: P) -> Self
-    where
-        P: mentra_provider::Provider + 'static,
-    {
-        self.provider_registry
-            .register_registered_provider(provider);
-        self
-    }
-
     /// Builds the runtime, connects to MCP servers, and validates providers.
     ///
     /// This is an async method because MCP server connections require spawning
