@@ -1589,7 +1589,7 @@ async fn a_provider_that_says_the_request_is_too_long_gets_a_compacted_one() {
         vec![model.clone()],
         vec![
             super::support::StreamScript::Failure(ProviderError::ContextLengthExceeded {
-                status: reqwest::StatusCode::BAD_REQUEST,
+                status: crate::provider::StatusCode::BAD_REQUEST,
                 body: "prompt is too long: 215000 tokens > 200000 maximum".to_string(),
             }),
             text_stream(&model.id, "answered after compacting"),
@@ -1660,7 +1660,7 @@ async fn overflow_recovery_survives_a_store_that_refuses_the_summary_write() {
             // Second turn: the provider refuses the request as too long, and
             // accepts the retry sent after compacting.
             super::support::StreamScript::Failure(ProviderError::ContextLengthExceeded {
-                status: reqwest::StatusCode::BAD_REQUEST,
+                status: crate::provider::StatusCode::BAD_REQUEST,
                 body: "prompt is too long".to_string(),
             }),
             text_stream(&model.id, "answered after compacting"),
@@ -1736,7 +1736,7 @@ async fn a_second_overflow_after_compacting_is_not_retried_again() {
     let model = model_info("model", BuiltinProvider::Anthropic);
     let too_long = || {
         super::support::StreamScript::Failure(ProviderError::ContextLengthExceeded {
-            status: reqwest::StatusCode::BAD_REQUEST,
+            status: crate::provider::StatusCode::BAD_REQUEST,
             body: "prompt is too long".to_string(),
         })
     };

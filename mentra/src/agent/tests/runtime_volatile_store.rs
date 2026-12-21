@@ -442,7 +442,7 @@ async fn no_compaction_entry_point_creates_or_prunes_volatile_snapshots() {
         match case {
             "overflow" => responses.push(StreamScript::Failure(
                 ProviderError::ContextLengthExceeded {
-                    status: reqwest::StatusCode::BAD_REQUEST,
+                    status: crate::provider::StatusCode::BAD_REQUEST,
                     body: "too long".to_string(),
                 },
             )),

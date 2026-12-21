@@ -473,7 +473,7 @@ impl GatewayRing {
 /// Sorts a failed call into what the ring should do about it. See
 /// [`FailureKind`].
 pub fn classify(error: &ProviderError) -> FailureKind {
-    use reqwest::StatusCode;
+    use http::StatusCode;
     match error {
         ProviderError::Transport(_)
         | ProviderError::Decode(_)

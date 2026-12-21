@@ -158,7 +158,7 @@ where
             .json(&body)
             .send()
             .await
-            .map_err(ProviderError::Transport)?;
+            .map_err(ProviderError::transport)?;
 
         if !response.status().is_success() {
             return Err(ProviderError::from_http_response(response).await);
@@ -197,7 +197,7 @@ where
             .headers(self.definition.build_headers(&credentials)?)
             .send()
             .await
-            .map_err(ProviderError::Transport)?;
+            .map_err(ProviderError::transport)?;
 
         if !response.status().is_success() {
             return Err(ProviderError::from_http_response(response).await);
@@ -206,7 +206,7 @@ where
         let page = response
             .json::<ChatModelsPage>()
             .await
-            .map_err(ProviderError::Decode)?;
+            .map_err(ProviderError::decode)?;
         let provider = self.definition.provider_id().clone();
 
         Ok(page

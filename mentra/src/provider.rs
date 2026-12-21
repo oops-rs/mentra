@@ -49,6 +49,7 @@ pub use mentra_provider::ResponsesRequestOptions;
 pub use mentra_provider::ResponsesStateMode;
 pub use mentra_provider::ResponsesTransport;
 pub use mentra_provider::Role;
+pub use mentra_provider::StatusCode;
 pub use mentra_provider::TokenUsage;
 pub use mentra_provider::ToolChoice;
 pub use mentra_provider::ToolSearchMode;

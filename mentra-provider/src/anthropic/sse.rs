@@ -42,7 +42,7 @@ async fn forward_events(
     let mut state = StreamState::new(provider, requested_model);
 
     while let Some(chunk) = bytes_stream.next().await {
-        let chunk = chunk.map_err(ProviderError::Transport)?;
+        let chunk = chunk.map_err(ProviderError::transport)?;
         buffer.push(&chunk);
 
         while let Some(frame) = buffer.next_frame() {

@@ -7,7 +7,7 @@ use thiserror::Error;
 #[derive(Debug, Error)]
 pub enum ProviderError {
     #[error("provider transport error: {0}")]
-    Transport(#[source] reqwest::Error),
+    Transport(#[source] Box<dyn std::error::Error + Send + Sync>),
     #[error("retryable provider error: {message}")]
     Retryable {
         message: String,
@@ -17,7 +17,7 @@ pub enum ProviderError {
     UnsupportedCapability(String),
     #[error("{message}", message = provider_http_error(.status, .body))]
     Http {
-        status: reqwest::StatusCode,
+        status: http::StatusCode,
         body: String,
         /// How long the server asked the caller to wait, from the response's
         /// `Retry-After` header, or `None` when it sent none.
@@ -34,8 +34,7 @@ pub enum ProviderError {
         /// which answers the same question for
         /// [`Retryable`](ProviderError::Retryable) too. Build one of these
         /// from a live response with
-        /// [`from_http_response`](ProviderError::from_http_response) rather
-        /// than filling the field in by hand.
+        /// [`from_http_parts`](ProviderError::from_http_parts).
         retry_after: Option<Duration>,
     },
     /// The request did not fit in the model's context window.
@@ -51,11 +50,11 @@ pub enum ProviderError {
     /// request unchanged reaches the same refusal.
     #[error("provider context length exceeded: {message}", message = provider_http_error(.status, .body))]
     ContextLengthExceeded {
-        status: reqwest::StatusCode,
+        status: http::StatusCode,
         body: String,
     },
     #[error("failed to decode provider response: {0}")]
-    Decode(#[source] reqwest::Error),
+    Decode(#[source] Box<dyn std::error::Error + Send + Sync>),
     #[error("failed to serialize provider request: {0}")]
     Serialize(#[source] serde_json::Error),
     #[error("failed to deserialize provider payload: {0}")]
@@ -69,6 +68,38 @@ pub enum ProviderError {
 }
 
 impl ProviderError {
+    /// Preserve the transport's original typed error and source chain.
+    pub fn transport(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Self {
+        Self::Transport(error.into())
+    }
+
+    /// Preserve the source of a transport-level response decoding failure.
+    pub fn decode(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Self {
+        Self::Decode(error.into())
+    }
+
+    /// Is it reasonable to retry the same request with this provider?
+    /// Context overflow requires a shorter request.
+    pub fn is_transient(&self) -> bool {
+        match self {
+            Self::Transport(_) | Self::Decode(_) | Self::Retryable { .. } => true,
+            Self::Http { status, .. } => {
+                status.is_server_error()
+                    || matches!(
+                        *status,
+                        http::StatusCode::TOO_MANY_REQUESTS | http::StatusCode::REQUEST_TIMEOUT
+                    )
+            }
+            Self::ContextLengthExceeded { .. }
+            | Self::Serialize(_)
+            | Self::Deserialize(_)
+            | Self::InvalidRequest(_)
+            | Self::InvalidResponse(_)
+            | Self::MalformedStream(_)
+            | Self::UnsupportedCapability(_) => false,
+        }
+    }
+
     /// Turns an unsuccessful HTTP response into an [`Http`](ProviderError::Http)
     /// error, reading `Retry-After` before the body is consumed.
     ///
@@ -79,7 +110,15 @@ impl ProviderError {
         let status = response.status();
         let retry_after = retry_after_from_headers(response.headers());
         let body = response.text().await.unwrap_or_default();
+        Self::from_http_parts(status, body, retry_after)
+    }
 
+    /// Classify an HTTP failure without requiring a particular HTTP client.
+    pub fn from_http_parts(
+        status: http::StatusCode,
+        body: String,
+        retry_after: Option<Duration>,
+    ) -> Self {
         if is_context_overflow(status, &body) {
             return Self::ContextLengthExceeded { status, body };
         }
@@ -132,10 +171,10 @@ const CONTEXT_OVERFLOW_MARKERS: &[&str] = &[
     "please reduce the length",
 ];
 
-fn is_context_overflow(status: reqwest::StatusCode, body: &str) -> bool {
+fn is_context_overflow(status: http::StatusCode, body: &str) -> bool {
     if !matches!(
         status,
-        reqwest::StatusCode::BAD_REQUEST | reqwest::StatusCode::PAYLOAD_TOO_LARGE
+        http::StatusCode::BAD_REQUEST | http::StatusCode::PAYLOAD_TOO_LARGE
     ) {
         return false;
     }
@@ -146,7 +185,7 @@ fn is_context_overflow(status: reqwest::StatusCode, body: &str) -> bool {
         .any(|marker| body.contains(marker))
 }
 
-fn provider_http_error(status: &reqwest::StatusCode, body: &str) -> String {
+fn provider_http_error(status: &http::StatusCode, body: &str) -> String {
     if body.trim().is_empty() {
         format!("provider returned HTTP {status}")
     } else {
@@ -156,12 +195,12 @@ fn provider_http_error(status: &reqwest::StatusCode, body: &str) -> String {
 
 /// Reads `Retry-After` off a response's headers, in whichever of its two forms
 /// the server chose.
-pub(crate) fn retry_after_from_headers(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
-    retry_after_from_header_value(headers.get(reqwest::header::RETRY_AFTER)?.to_str().ok()?)
+pub(crate) fn retry_after_from_headers(headers: &http::header::HeaderMap) -> Option<Duration> {
+    retry_after_from_header_value(headers.get(http::header::RETRY_AFTER)?.to_str().ok()?)
 }
 
 /// Reads one already-extracted `Retry-After` value, for transports that carry
-/// their headers as something other than a [`HeaderMap`](reqwest::header::HeaderMap).
+/// their headers as something other than a [`HeaderMap`](http::header::HeaderMap).
 pub(crate) fn retry_after_from_header_value(value: &str) -> Option<Duration> {
     parse_retry_after(value, Timestamp::now())
 }
@@ -224,8 +263,45 @@ mod tests {
     use super::{ProviderError, is_context_overflow};
 
     #[test]
+    fn a_custom_transport_preserves_its_typed_source() {
+        use std::{error::Error as _, io};
+        for failure in [
+            ProviderError::transport(io::Error::from(io::ErrorKind::ConnectionReset)),
+            ProviderError::decode(io::Error::from(io::ErrorKind::UnexpectedEof)),
+        ] {
+            assert!(failure.is_transient());
+            assert!(
+                failure
+                    .source()
+                    .unwrap()
+                    .downcast_ref::<io::Error>()
+                    .is_some()
+            );
+        }
+    }
+
+    #[test]
+    fn transport_independent_classification_preserves_retry_and_overflow() {
+        let hint = Some(Duration::from_secs(4));
+        let limited = ProviderError::from_http_parts(
+            http::StatusCode::TOO_MANY_REQUESTS,
+            "slow down".into(),
+            hint,
+        );
+        assert!(limited.is_transient());
+        assert_eq!(limited.retry_after(), hint);
+        let large = ProviderError::from_http_parts(
+            http::StatusCode::BAD_REQUEST,
+            "prompt is too long".into(),
+            hint,
+        );
+        assert!(large.is_context_length_exceeded());
+        assert!(!large.is_transient());
+    }
+
+    #[test]
     fn each_providers_way_of_saying_too_long_is_recognized() {
-        let bad_request = reqwest::StatusCode::BAD_REQUEST;
+        let bad_request = http::StatusCode::BAD_REQUEST;
 
         for body in [
             r#"{"error":{"code":"context_length_exceeded","message":"This model's maximum context length is 128000 tokens"}}"#,
@@ -242,11 +318,11 @@ mod tests {
         // A false positive throws away transcript to fix something compaction
         // cannot fix, so the markers have to stay narrow.
         assert!(!is_context_overflow(
-            reqwest::StatusCode::BAD_REQUEST,
+            http::StatusCode::BAD_REQUEST,
             r#"{"error":{"message":"unknown field `temperatur`"}}"#
         ));
         assert!(!is_context_overflow(
-            reqwest::StatusCode::BAD_REQUEST,
+            http::StatusCode::BAD_REQUEST,
             r#"{"error":{"message":"tool `read` has an invalid input_schema"}}"#
         ));
     }
@@ -256,7 +332,7 @@ mod tests {
         // A 500 whose body happens to quote a context-length error is a server
         // failure, and retrying it is the right response.
         assert!(!is_context_overflow(
-            reqwest::StatusCode::INTERNAL_SERVER_ERROR,
+            http::StatusCode::INTERNAL_SERVER_ERROR,
             "maximum context length"
         ));
     }
@@ -264,7 +340,7 @@ mod tests {
     #[test]
     fn an_overflow_error_answers_the_predicate_and_nothing_else_does() {
         let overflow = ProviderError::ContextLengthExceeded {
-            status: reqwest::StatusCode::BAD_REQUEST,
+            status: http::StatusCode::BAD_REQUEST,
             body: "prompt is too long".to_string(),
         };
         let other = ProviderError::InvalidRequest("nope".to_string());
@@ -353,8 +429,8 @@ mod tests {
 
     #[test]
     fn a_rate_limited_response_reports_the_interval_it_named() {
-        let mut headers = reqwest::header::HeaderMap::new();
-        headers.insert(reqwest::header::RETRY_AFTER, "42".parse().expect("valid"));
+        let mut headers = http::header::HeaderMap::new();
+        headers.insert(http::header::RETRY_AFTER, "42".parse().expect("valid"));
 
         assert_eq!(
             retry_after_from_headers(&headers),
@@ -383,7 +459,7 @@ mod tests {
         else {
             panic!("an unsuccessful response is an Http error");
         };
-        assert_eq!(status, reqwest::StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(status, http::StatusCode::TOO_MANY_REQUESTS);
         assert_eq!(body, "rate limit exceeded");
         assert_eq!(retry_after, Some(Duration::from_secs(60)));
     }
@@ -405,7 +481,7 @@ mod tests {
         // A caller shaping a backoff asks one question and must not have to
         // know which variant carried the answer.
         let http = ProviderError::Http {
-            status: reqwest::StatusCode::TOO_MANY_REQUESTS,
+            status: http::StatusCode::TOO_MANY_REQUESTS,
             body: String::new(),
             retry_after: Some(Duration::from_secs(20)),
         };

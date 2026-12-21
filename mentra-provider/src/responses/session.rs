@@ -504,7 +504,7 @@ where
             .headers(self.definition.build_headers(&credentials)?)
             .send()
             .await
-            .map_err(ProviderError::Transport)?;
+            .map_err(ProviderError::transport)?;
 
         if !response.status().is_success() {
             return Err(ProviderError::from_http_response(response).await);
@@ -513,7 +513,7 @@ where
         let models = response
             .json::<ResponsesModelsPage>()
             .await
-            .map_err(ProviderError::Decode)?;
+            .map_err(ProviderError::decode)?;
 
         Ok(models.into_model_info(self.definition.descriptor.id.clone()))
     }
@@ -810,7 +810,7 @@ where
                 .json(&request)
                 .send()
                 .await
-                .map_err(ProviderError::Transport),
+                .map_err(ProviderError::transport),
             ResponsesRequestCompression::Zstd => {
                 let body = serde_json::to_vec(&request).map_err(ProviderError::Serialize)?;
                 let compressed =
@@ -825,7 +825,7 @@ where
                     .body(compressed)
                     .send()
                     .await
-                    .map_err(ProviderError::Transport)
+                    .map_err(ProviderError::transport)
             }
         }
     }

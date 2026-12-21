@@ -180,7 +180,7 @@ where
                     ("after_id", after_id.as_deref().unwrap_or("")),
                 ]);
 
-            let response = request.send().await.map_err(ProviderError::Transport)?;
+            let response = request.send().await.map_err(ProviderError::transport)?;
 
             if !response.status().is_success() {
                 return Err(ProviderError::from_http_response(response).await);
@@ -189,7 +189,7 @@ where
             let page = response
                 .json::<model::AnthropicModelsPage>()
                 .await
-                .map_err(ProviderError::Decode)?;
+                .map_err(ProviderError::decode)?;
 
             after_id = page.last_id.clone();
             models.extend(page.data.into_iter().map(|model| model.into()));
@@ -248,7 +248,7 @@ where
             .json(&body)
             .send()
             .await
-            .map_err(ProviderError::Transport)?;
+            .map_err(ProviderError::transport)?;
 
         if !response.status().is_success() {
             return Err(ProviderError::from_http_response(response).await);

@@ -285,7 +285,7 @@ where
             )
             .headers(self.definition.build_headers(&credentials)?);
 
-        let response = request.send().await.map_err(ProviderError::Transport)?;
+        let response = request.send().await.map_err(ProviderError::transport)?;
 
         if !response.status().is_success() {
             return Err(ProviderError::from_http_response(response).await);
@@ -294,7 +294,7 @@ where
         let models = response
             .json::<self::model::ResponsesModelsPage>()
             .await
-            .map_err(ProviderError::Decode)?;
+            .map_err(ProviderError::decode)?;
 
         Ok(models.into_model_info(self.definition.descriptor.id.clone()))
     }
@@ -344,7 +344,7 @@ where
             .json(&body)
             .send()
             .await
-            .map_err(ProviderError::Transport)?;
+            .map_err(ProviderError::transport)?;
 
         if !response.status().is_success() {
             return Err(ProviderError::from_http_response(response).await);
@@ -353,7 +353,7 @@ where
         response
             .json::<EmbeddingResponse>()
             .await
-            .map_err(ProviderError::Decode)
+            .map_err(ProviderError::decode)
     }
 
     fn embedding_models(&self) -> Vec<EmbeddingModelInfo> {

@@ -80,7 +80,7 @@ impl<C: CredentialSource> DecisionsClient<C> {
             .json(request)
             .send()
             .await
-            .map_err(ProviderError::Transport)?;
+            .map_err(ProviderError::transport)?;
 
         if !response.status().is_success() {
             return Err(ProviderError::from_http_response(response).await);
@@ -89,7 +89,7 @@ impl<C: CredentialSource> DecisionsClient<C> {
         let response = response
             .json::<DecisionResponse>()
             .await
-            .map_err(ProviderError::Decode)?;
+            .map_err(ProviderError::decode)?;
         response.validate_against(request)?;
         Ok(response)
     }

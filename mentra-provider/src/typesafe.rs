@@ -110,14 +110,14 @@ impl<C: CredentialSource> SystemOneClient<C> {
             .json(request)
             .send()
             .await
-            .map_err(ProviderError::Transport)?;
+            .map_err(ProviderError::transport)?;
         if !response.status().is_success() {
             return Err(ProviderError::from_http_response(response).await);
         }
         let response = response
             .json::<SystemOneResponse>()
             .await
-            .map_err(ProviderError::Decode)?;
+            .map_err(ProviderError::decode)?;
         response.validate_against(request)?;
         Ok(response)
     }
@@ -134,14 +134,14 @@ impl<C: CredentialSource> SystemOneClient<C> {
             .headers(self.definition.build_headers(&credentials)?)
             .send()
             .await
-            .map_err(ProviderError::Transport)?;
+            .map_err(ProviderError::transport)?;
         if !response.status().is_success() {
             return Err(ProviderError::from_http_response(response).await);
         }
         let models = response
             .json::<SystemOneModels>()
             .await
-            .map_err(ProviderError::Decode)?;
+            .map_err(ProviderError::decode)?;
         Ok(models.models)
     }
 }

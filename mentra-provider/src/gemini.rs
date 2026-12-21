@@ -146,7 +146,7 @@ where
             .json(&request)
             .send()
             .await
-            .map_err(ProviderError::Transport)?;
+            .map_err(ProviderError::transport)?;
 
         if !response.status().is_success() {
             return Err(ProviderError::from_http_response(response).await);
@@ -198,7 +198,7 @@ where
                 request = request.query(&[("pageToken", token)]);
             }
 
-            let response = request.send().await.map_err(ProviderError::Transport)?;
+            let response = request.send().await.map_err(ProviderError::transport)?;
             if !response.status().is_success() {
                 return Err(ProviderError::from_http_response(response).await);
             }
@@ -206,7 +206,7 @@ where
             let page = response
                 .json::<model::GeminiModelsPage>()
                 .await
-                .map_err(ProviderError::Decode)?;
+                .map_err(ProviderError::decode)?;
 
             models.extend(
                 page.models

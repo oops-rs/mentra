@@ -607,26 +607,7 @@ impl PreExecutionHooks {
 
 /// Returns whether a provider error is likely transient and worth retrying.
 pub fn is_transient_provider_error(error: &ProviderError) -> bool {
-    match error {
-        ProviderError::Transport(_)
-        | ProviderError::Decode(_)
-        | ProviderError::Retryable { .. } => true,
-        ProviderError::Http { status, .. } => {
-            status.is_server_error()
-                || *status == reqwest::StatusCode::TOO_MANY_REQUESTS
-                || *status == reqwest::StatusCode::REQUEST_TIMEOUT
-        }
-        // Not transient: the same request will be too long every time. The
-        // runtime recovers from this one by compacting and trying again, not
-        // by waiting.
-        ProviderError::ContextLengthExceeded { .. }
-        | ProviderError::Serialize(_)
-        | ProviderError::Deserialize(_)
-        | ProviderError::InvalidRequest(_)
-        | ProviderError::InvalidResponse(_)
-        | ProviderError::MalformedStream(_)
-        | ProviderError::UnsupportedCapability(_) => false,
-    }
+    error.is_transient()
 }
 
 /// Returns whether a runtime error is backed by a transient provider failure.
@@ -1404,7 +1385,7 @@ mod tests {
         assert_eq!(files_result, HookDecision::Allow);
     }
 
-    fn http(status: reqwest::StatusCode, retry_after: Option<Duration>) -> ProviderError {
+    fn http(status: crate::provider::StatusCode, retry_after: Option<Duration>) -> ProviderError {
         ProviderError::Http {
             status,
             body: String::new(),
@@ -1419,17 +1400,17 @@ mod tests {
         // first answer, in either direction.
         for retry_after in [None, Some(Duration::from_secs(45))] {
             assert!(is_transient_provider_error(&http(
-                reqwest::StatusCode::TOO_MANY_REQUESTS,
+                crate::provider::StatusCode::TOO_MANY_REQUESTS,
                 retry_after
             )));
             assert!(is_transient_provider_error(&http(
-                reqwest::StatusCode::SERVICE_UNAVAILABLE,
+                crate::provider::StatusCode::SERVICE_UNAVAILABLE,
                 retry_after
             )));
         }
 
         assert!(
-            !is_transient_provider_error(&http(reqwest::StatusCode::BAD_REQUEST, None)),
+            !is_transient_provider_error(&http(crate::provider::StatusCode::BAD_REQUEST, None)),
             "a request the caller must fix is not worth re-sending"
         );
     }

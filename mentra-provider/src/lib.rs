@@ -44,6 +44,7 @@ pub use gateway_ring::GatewayMemberRef;
 pub use gateway_ring::GatewayRing;
 pub use gateway_ring::GatewayRingEvent;
 pub use gateway_ring::GatewayRingPolicy;
+pub use http::StatusCode;
 pub use model::ContentBlock;
 pub use model::HostedToolSearchCall;
 pub use model::HostedWebSearchCall;
