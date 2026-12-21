@@ -539,6 +539,7 @@ fn runtime_builder_publicly_selects_split_file_tools() {
     let model = ModelInfo::new("mock-model", BuiltinProvider::OpenAI);
     let provider = ScriptedProvider::new(model.provider.clone(), vec![model]);
     let runtime = Runtime::builder()
+        .with_store(VolatileRuntimeStore::new())
         .with_file_tools(FileToolProfile::Split)
         .with_provider_instance(provider)
         .build()
@@ -560,6 +561,7 @@ fn runtime_builder_publicly_disables_builtin_file_tools() {
     let model = ModelInfo::new("mock-model", BuiltinProvider::OpenAI);
     let provider = ScriptedProvider::new(model.provider.clone(), vec![model]);
     let runtime = Runtime::builder()
+        .with_store(VolatileRuntimeStore::new())
         .with_file_tools(FileToolProfile::None)
         .with_provider_instance(provider)
         .build()
@@ -1055,6 +1057,7 @@ async fn resolve_model_supports_openrouter_provider() {
 #[tokio::test]
 async fn resolve_model_supports_ollama_provider_registration() {
     let runtime = Runtime::empty_builder()
+        .with_store(VolatileRuntimeStore::new())
         .with_ollama()
         .build()
         .expect("build runtime");
@@ -1076,6 +1079,7 @@ async fn resolve_model_supports_ollama_provider_registration() {
 #[tokio::test]
 async fn resolve_model_supports_lmstudio_provider_registration() {
     let runtime = Runtime::empty_builder()
+        .with_store(VolatileRuntimeStore::new())
         .with_lmstudio()
         .build()
         .expect("build runtime");
@@ -1127,6 +1131,7 @@ async fn runtime_accepts_provider_core_openai_compatible_instances() {
     definition.base_url = Some(base_url);
 
     let runtime = Runtime::empty_builder()
+        .with_store(VolatileRuntimeStore::new())
         .with_registered_provider(mentra::provider_core::responses::ResponsesProvider::new(
             definition,
             mentra::provider_core::StaticCredentialSource::new("test-key"),
@@ -1729,6 +1734,7 @@ fn an_openai_compatible_endpoint_can_be_registered_before_the_runtime_exists() {
     // use the post-build registration, and the keyless case had no way to say
     // "no credentials" through a static credential source.
     let runtime = Runtime::empty_builder()
+        .with_store(VolatileRuntimeStore::new())
         .with_openai_compatible(
             "deepseek",
             "https://api.deepseek.com/",

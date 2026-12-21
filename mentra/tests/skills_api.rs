@@ -38,6 +38,7 @@ fn write_skill(root: &Path, dir: &str, name: &str, description: &str, body: &str
 
 fn runtime() -> Runtime {
     Runtime::builder()
+        .with_store(mentra::runtime::VolatileRuntimeStore::new())
         .with_provider(BuiltinProvider::OpenAI, "test-key")
         .build()
         .expect("runtime builds")
