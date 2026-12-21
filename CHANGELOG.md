@@ -1,5 +1,56 @@
 # Changelog
 
+## 0.40.0 — 2026-12-21
+
+This release pairs `mentra` 0.40.0 with `mentra-provider` 0.12.0.
+Both support Rust 1.88. The standard adapter set stays enabled.
+
+### Inspection and recovery
+
+- Use `AgentStore::reader()` for listing, source replay, working history
+  and cumulative turn accounting without building a runtime.
+- Building a runtime initializes the store and propagates errors. It leaves
+  live jobs and pending deliveries alone. Resume claims a single agent
+  before recovery. Use `recover_agent` or `recover_orphaned` to repair
+  abandoned work explicitly. Live writers block recovery and deletion.
+- Back up the store and stop old writers before upgrading. SQLite records
+  the owner of each in-flight team delivery. Custom stores must implement
+  initialization, ID discovery, claimed recovery, writer binding and
+  transactional task mutation. The old global recovery hook is replaced
+  by `AgentRecovered`.
+
+### Model and tool execution
+
+- Use `with_provider_instance` and `register_provider_instance` for both
+  host providers and built-in adapter instances. The two former
+  registered-provider methods are removed. Implement the shared
+  `Provider` contract with `descriptor`, `list_models` and `stream`.
+  Shared instances retain their allocation. Each agent and gateway
+  member can have an independent response chain.
+- `ProviderError::transport` and `ProviderError::decode` preserve typed
+  sources without a required HTTP client. Preset registration is infallible.
+  Custom compaction engines now receive `CompactionModel<'_>`.
+- The model budget counts stream opens, retries, local and remote summary
+  passes, and resends after compaction. An overflow with no applicable
+  summary returns the provider error without repeating the same request.
+- One round decision governs steering, follow-ups, strategy and deferred
+  work. Cancellation wakes pending work, including exclusive tools.
+  A stop during strategy injection preserves the last answer.
+- A failed run preserves non-replayable dispatches and nested work. Check
+  `has_interrupted_turn` and continue from committed history. A task
+  board mutation remains visible even when a later model request fails.
+
+### Cargo features
+
+With defaults off, hosts can supply their own provider and tools without
+linking HTTP, Zstd, SQLite or the file editors. For the former no-default
+configuration, enable `http-providers,builtin-files,mcp-client,responses-zstd`.
+`a2a` and `mcp-client` work independently. Host tools retain workspace
+path enforcement with or without `builtin-files`.
+
+See the [migration guide](https://github.com/oops-rs/mentra/blob/v0.40.0/mentra/README.md#migrating-from-039)
+and [architecture decision](https://github.com/oops-rs/mentra/blob/v0.40.0/docs/adr/0009-inspection-ownership-and-rounds.md).
+
 ## 0.39.1 — 2026-12-21
 
 This patch restores Rust 1.88 builds with Tokio 1.55 and reduces the runtime
