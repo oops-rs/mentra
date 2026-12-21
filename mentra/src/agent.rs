@@ -573,7 +573,7 @@ impl Agent {
     /// A non-consuming snapshot for the most recently selected user turn.
     /// Branching does not rewind charges. None means there is no checkpoint.
     pub fn turn_accounting(&self) -> Result<Option<TurnAccounting>, RuntimeError> {
-        self.runtime.read_accounting(self.id(), None)
+        self.runtime.reader().latest_turn_accounting(self.id())
     }
 
     /// Current working messages, including any summary active on this branch.

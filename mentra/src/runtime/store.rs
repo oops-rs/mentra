@@ -70,6 +70,14 @@ pub struct TaskStateSnapshot {
 /// Custom runtime backends implement this trait to store durable agent identity,
 /// configuration, and transcript state.
 pub trait AgentStore: Send + Sync {
+    /// Inspect persisted sessions without configuring a model or starting recovery.
+    fn reader(&self) -> super::StoreReader<'_>
+    where
+        Self: Sized,
+    {
+        super::StoreReader::new(self)
+    }
+
     /// Returns whether runtime-managed auxiliary artifacts may be written to
     /// disk for agents backed by this store.
     ///

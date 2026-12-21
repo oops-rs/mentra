@@ -4,8 +4,8 @@ use std::{collections::VecDeque, fs, path::PathBuf, sync::Mutex};
 
 use async_trait::async_trait;
 use mentra::{
-    BuiltinProvider, ContentBlock, EntryId, ModelInfo, Provider, ProviderDescriptor, ProviderError,
-    ProviderEventStream, Request, Role, Runtime, TokenUsage,
+    AgentStore, BuiltinProvider, ContentBlock, EntryId, ModelInfo, Provider, ProviderDescriptor,
+    ProviderError, ProviderEventStream, Request, Role, Runtime, TokenUsage,
     provider::Response,
     provider_event_stream_from_response,
     runtime::{FileRuntimeStore, RuntimeStore, VolatileRuntimeStore},
@@ -103,6 +103,23 @@ async fn check_turns<S: RuntimeStore + 'static>(store: impl Fn() -> S) {
         assert_ne!(first.turn_id, second.turn_id);
         assert_eq!(second.usage, None);
         assert_eq!(second.usage_samples, 0);
+        let view = store();
+        let reader = view.reader();
+        let id = session.agent_id();
+        assert_eq!(reader.replay(id).unwrap().as_ref(), Some(session.replay()));
+        assert_eq!(reader.history(id).unwrap().unwrap(), session.history());
+        assert_eq!(
+            reader.list_persisted_agents("default").unwrap(),
+            rt.list_persisted_agents("default").unwrap()
+        );
+        assert_eq!(
+            reader.turn_accounting(&first.turn_id).unwrap().as_ref(),
+            Some(&first)
+        );
+        assert_eq!(
+            reader.latest_turn_accounting(id).unwrap().as_ref(),
+            Some(&second)
+        );
         (session.agent_id().to_owned(), first, second)
     };
     let rt = runtime(store(), vec![]);
@@ -128,6 +145,53 @@ async fn check_turns<S: RuntimeStore + 'static>(store: impl Fn() -> S) {
     drop(agent);
     rt.delete_agent(&id).unwrap();
     assert_eq!(rt.turn_accounting(&first.turn_id).unwrap(), None);
+}
+
+#[test]
+fn reader_does_not_create_an_absent_store() {
+    fn check(store: &dyn AgentStore) {
+        let view = mentra::StoreReader::new(store);
+        assert!(view.list_persisted_agents("default").unwrap().is_empty());
+        assert_eq!(view.history("absent").unwrap(), None);
+        assert_eq!(view.replay("absent").unwrap(), None);
+        assert_eq!(view.latest_turn_accounting("absent").unwrap(), None);
+    }
+    let dir = Temp::new();
+    let root = dir.0.join("unopened");
+    check(&FileRuntimeStore::new(&root));
+    #[cfg(feature = "store-sqlite")]
+    {
+        check(&mentra::runtime::SqliteRuntimeStore::new(root.join("db")));
+        check(&mentra::HybridRuntimeStore::new(root.join("db")));
+    }
+    assert!(!root.exists());
+}
+
+#[cfg(feature = "store-sqlite")]
+#[tokio::test]
+async fn reader_uses_a_read_connection_even_on_a_pre_preview_schema() {
+    let dir = Temp::new();
+    let path = dir.0.join("sessions.sqlite");
+    let store = mentra::runtime::SqliteRuntimeStore::new(&path);
+    let rt = runtime(
+        store.clone(),
+        vec![response(ContentBlock::text("hi"), None)],
+    );
+    let mut agent = rt.spawn("agent", model()).unwrap();
+    agent.send(input()).await.unwrap();
+    let id = agent.id();
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute_batch("DROP TABLE agent_pending_turn; BEGIN IMMEDIATE")
+        .unwrap();
+    let view = store.reader();
+    assert_eq!(view.history(id).unwrap().unwrap(), agent.history());
+    assert_eq!(view.list_persisted_agents("default").unwrap().len(), 1);
+    assert_eq!(
+        view.latest_turn_accounting(id).unwrap(),
+        agent.turn_accounting().unwrap()
+    );
+    conn.execute_batch("ROLLBACK").unwrap();
+    assert!(!conn.table_exists(None, "agent_pending_turn").unwrap());
 }
 
 #[tokio::test]

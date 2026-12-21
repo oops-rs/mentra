@@ -1,5 +1,7 @@
 //! The SQLite-backed [`RuntimeStore`], mentra's default persistent store.
 
+mod reader;
+
 use std::{
     path::{Path, PathBuf},
     time::Duration,
@@ -910,7 +912,9 @@ impl AgentStore for SqliteRuntimeStore {
     }
 
     fn delegated_turns(&self, parent: &crate::TurnId) -> Result<Vec<crate::TurnId>, RuntimeError> {
-        let conn = self.open()?;
+        let Some(conn) = self.read_connection()? else {
+            return Ok(Vec::new());
+        };
         let mut stmt = conn
             .prepare("SELECT child_json FROM turn_delegations WHERE agent_id=?1 AND entry_id=?2")
             .map_err(sqlite_error)?;
@@ -926,7 +930,10 @@ impl AgentStore for SqliteRuntimeStore {
         &self,
         agent_id: &str,
     ) -> Result<Option<crate::TurnAccounting>, RuntimeError> {
-        let json: Option<String> = self.open()?.query_row(
+        let Some(conn) = self.read_connection()? else {
+            return Ok(None);
+        };
+        let json: Option<String> = conn.query_row(
             "SELECT json_extract(state_json, '$.journal_v2.accounting') FROM agent_memory WHERE agent_id = ?1",
             [agent_id], |row| row.get(0)
         ).optional().map_err(sqlite_error)?.flatten();
@@ -946,8 +953,16 @@ impl AgentStore for SqliteRuntimeStore {
         &self,
         id: &crate::TurnId,
     ) -> Result<Option<crate::TurnAccounting>, RuntimeError> {
-        let json: Option<String> = self
-            .open()?
+        let Some(conn) = self.read_connection()? else {
+            return Ok(None);
+        };
+        if !conn
+            .table_exists(None, "turn_accounting")
+            .map_err(sqlite_error)?
+        {
+            return Ok(None);
+        }
+        let json: Option<String> = conn
             .query_row(
                 "SELECT checkpoint FROM turn_accounting WHERE agent_id = ?1 AND entry_id = ?2",
                 params![id.agent_id, id.entry_id.as_str()],
@@ -959,89 +974,7 @@ impl AgentStore for SqliteRuntimeStore {
     }
 
     fn load_agent(&self, agent_id: &str) -> Result<Option<LoadedAgentState>, RuntimeError> {
-        let conn = self.open()?;
-        let record = conn
-            .query_row(
-                r#"
-                SELECT
-                    id, runtime_identifier, name, model, provider_id, config_json,
-                    hidden_tools_json, max_rounds, teammate_identity_json, rounds_since_task,
-                    idle_requested, status_json, subagents_json, created_at, updated_at
-                FROM agents WHERE id = ?1
-                "#,
-                params![agent_id],
-                |row| {
-                    let provider_id: String = row.get(4)?;
-                    let config_json: String = row.get(5)?;
-                    let hidden_tools_json: String = row.get(6)?;
-                    let teammate_identity_json: Option<String> = row.get(8)?;
-                    let status_json: String = row.get(11)?;
-                    let subagents_json: String = row.get(12)?;
-                    let record = PersistedAgentRecord {
-                        id: row.get(0)?,
-                        runtime_identifier: row.get(1)?,
-                        name: row.get(2)?,
-                        model: row.get(3)?,
-                        provider_id: ProviderId::from(provider_id),
-                        config: from_json(&config_json).map_err(to_sql_error)?,
-                        hidden_tools: from_json(&hidden_tools_json).map_err(to_sql_error)?,
-                        max_rounds: row.get::<_, Option<i64>>(7)?.map(|value| value as usize),
-                        teammate_identity: teammate_identity_json
-                            .map(|json| from_json(&json))
-                            .transpose()
-                            .map_err(to_sql_error)?,
-                        rounds_since_task: row.get::<_, i64>(9)? as usize,
-                        idle_requested: row.get::<_, i64>(10)? != 0,
-                        status: from_json(&status_json).map_err(to_sql_error)?,
-                        subagents: from_json(&subagents_json).map_err(to_sql_error)?,
-                    };
-                    Ok((
-                        record,
-                        row.get::<_, i64>(13)? as u64,
-                        row.get::<_, i64>(14)? as u64,
-                    ))
-                },
-            )
-            .optional()
-            .map_err(sqlite_error)?;
-        let Some((record, created_at, updated_at)) = record else {
-            return Ok(None);
-        };
-
-        let memory = conn
-            .query_row(
-                "SELECT state_json, pending_json FROM agent_memory
-                 LEFT JOIN agent_pending_turn USING(agent_id) WHERE agent_id = ?1",
-                params![agent_id],
-                |row| {
-                    let state_json: String = row.get(0)?;
-                    let envelope: MemoryEnvelope<AgentMemoryState> =
-                        from_json(&state_json).map_err(to_sql_error)?;
-                    let mut state = match envelope.journal_v2 {
-                        Some(current) => current,
-                        None => from_json(&state_json).map_err(to_sql_error)?,
-                    };
-                    if let Some(json) = row.get::<_, Option<String>>(1)? {
-                        let preview: Preview<'_> = from_json(&json).map_err(to_sql_error)?;
-                        preview.apply(&mut state);
-                    }
-                    Ok(state)
-                },
-            )
-            .optional()
-            .map_err(sqlite_error)?;
-        let Some(memory) = memory else {
-            return Err(RuntimeError::Store(format!(
-                "Agent '{agent_id}' is missing persisted memory"
-            )));
-        };
-
-        Ok(Some(LoadedAgentState {
-            record,
-            memory,
-            created_at: Some(created_at),
-            updated_at: Some(updated_at),
-        }))
+        self.read_agent(agent_id)
     }
 
     fn delete_agent(&self, agent_id: &str) -> Result<(), RuntimeError> {
@@ -1089,42 +1022,13 @@ impl AgentStore for SqliteRuntimeStore {
     }
 
     fn list_agents(&self) -> Result<Vec<LoadedAgentState>, RuntimeError> {
-        let conn = self.open()?;
-        let mut stmt = conn
-            .prepare("SELECT id FROM agents ORDER BY created_at, id")
-            .map_err(sqlite_error)?;
-        let ids = stmt
-            .query_map([], |row| row.get::<_, String>(0))
-            .map_err(sqlite_error)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(sqlite_error)?;
-        ids.into_iter()
-            .map(|id| {
-                self.load_agent(&id)?
-                    .ok_or_else(|| RuntimeError::Store(format!("Agent '{id}' disappeared")))
-            })
-            .collect()
+        self.read_agents(None)
     }
-
     fn list_agents_by_runtime(
         &self,
         runtime_identifier: &str,
     ) -> Result<Vec<LoadedAgentState>, RuntimeError> {
-        let conn = self.open()?;
-        let mut stmt = conn
-            .prepare("SELECT id FROM agents WHERE runtime_identifier = ?1 ORDER BY created_at, id")
-            .map_err(sqlite_error)?;
-        let ids = stmt
-            .query_map(params![runtime_identifier], |row| row.get::<_, String>(0))
-            .map_err(sqlite_error)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(sqlite_error)?;
-        ids.into_iter()
-            .map(|id| {
-                self.load_agent(&id)?
-                    .ok_or_else(|| RuntimeError::Store(format!("Agent '{id}' disappeared")))
-            })
-            .collect()
+        self.read_agents(Some(runtime_identifier))
     }
 }
 

@@ -194,11 +194,24 @@ async fn recover_at_commit_boundaries() {
                 "sqlite={sqlite} {case}: {worker:?}"
             );
             let id = fs::read_to_string(dir.0.join("id")).unwrap();
+            let file = FileRuntimeStore::new(dir.0.join("store"));
+            let store: &dyn mentra::AgentStore = &file;
+            #[cfg(feature = "store-sqlite")]
+            let db = mentra::runtime::SqliteRuntimeStore::new(dir.0.join("session.db"));
+            #[cfg(feature = "store-sqlite")]
+            let store: &dyn mentra::AgentStore = if sqlite { &db } else { store };
+            let reader = mentra::StoreReader::new(store);
+            let before = reader.latest_turn_accounting(&id).unwrap().unwrap();
+            assert_eq!(
+                reader.turn_accounting(&before.turn_id).unwrap().as_ref(),
+                Some(&before)
+            );
             let rt = setup(
                 &dir.0,
                 vec![response(ContentBlock::text("continued"), Some(usage(100)))],
             );
             let saved = rt.latest_turn_accounting(&id).unwrap().unwrap();
+            assert_eq!(before, saved);
             let (samples, tokens, charged) = match case {
                 "assistant" => (1, 1, 0),
                 "nested" | "parallel" => (1, 1, 2),

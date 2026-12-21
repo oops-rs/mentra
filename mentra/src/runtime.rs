@@ -7,6 +7,7 @@ pub(crate) mod handle;
 #[cfg(feature = "store-sqlite")]
 mod hybrid_store;
 mod intrinsic;
+mod reader;
 mod skill;
 #[cfg(feature = "store-sqlite")]
 mod sqlite_store;
@@ -50,6 +51,7 @@ pub(crate) use handle::RuntimeHandle;
 #[cfg(feature = "store-sqlite")]
 pub use hybrid_store::HybridRuntimeStore;
 pub(crate) use intrinsic::RuntimeIntrinsicTool;
+pub use reader::StoreReader;
 pub use skill::{SkillInfo, SkillLoadError, skill_root_key};
 #[cfg(feature = "store-sqlite")]
 pub use sqlite_store::SqliteRuntimeStore;
@@ -754,6 +756,11 @@ impl Runtime {
         Agent::from_loaded(self.handle.with_tool_audience(audience), state, provider)
     }
 
+    /// Borrow the same read-only view available directly from the store.
+    pub fn reader(&self) -> StoreReader<'_> {
+        self.handle.reader()
+    }
+
     /// Read the latest selected turn without resuming or acquiring the agent.
     /// Replaying or continuing an earlier turn selects its original key.
     /// A legacy record, a missing agent, or an agent with no turns returns None.
@@ -761,7 +768,7 @@ impl Runtime {
         &self,
         agent_id: &str,
     ) -> Result<Option<crate::TurnAccounting>, RuntimeError> {
-        self.handle.read_accounting(agent_id, None)
+        self.reader().latest_turn_accounting(agent_id)
     }
 
     /// Read a specific turn, even after later turns, compaction or restart.
@@ -770,7 +777,7 @@ impl Runtime {
         &self,
         id: &crate::TurnId,
     ) -> Result<Option<crate::TurnAccounting>, RuntimeError> {
-        self.handle.read_accounting(&id.agent_id, Some(id))
+        self.reader().turn_accounting(id)
     }
 
     /// Restores every persisted agent that belongs to the provided runtime identifier.
@@ -825,24 +832,7 @@ impl Runtime {
         &self,
         runtime_identifier: &str,
     ) -> Result<Vec<PersistedAgentSummary>, RuntimeError> {
-        self.handle
-            .store()
-            .list_agents_by_runtime(runtime_identifier)
-            .map(|states| {
-                states
-                    .into_iter()
-                    .map(|state| PersistedAgentSummary {
-                        id: state.record.id,
-                        runtime_identifier: state.record.runtime_identifier,
-                        name: state.record.name,
-                        is_teammate: state.record.teammate_identity.is_some(),
-                        status: state.record.status,
-                        history_len: state.memory.history_len(),
-                        created_at: state.created_at,
-                        updated_at: state.updated_at,
-                    })
-                    .collect()
-            })
+        self.reader().list_persisted_agents(runtime_identifier)
     }
 
     /// Removes a persisted agent and everything stored under it.

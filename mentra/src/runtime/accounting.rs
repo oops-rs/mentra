@@ -2,13 +2,10 @@
 //! then commits its own usage with its own transcript. A parent query folds
 //! those durable sources, never an event relay or a second post-commit write.
 
-use std::{
-    collections::HashSet,
-    sync::{Arc, Weak, atomic::AtomicU64},
-};
+use std::sync::{Arc, Weak, atomic::AtomicU64};
 
 use super::{RunOptions, RuntimeError, RuntimeHandle, RuntimeStore};
-use crate::{TurnAccounting, TurnId};
+use crate::TurnId;
 
 struct ParentTurn {
     id: TurnId,
@@ -42,46 +39,7 @@ impl RuntimeHandle {
         Ok(())
     }
 
-    fn local_accounting(
-        &self,
-        agent_id: &str,
-        id: Option<&TurnId>,
-    ) -> Result<Option<TurnAccounting>, RuntimeError> {
-        let store = &self.persistence.store;
-        let head = store.current_accounting(agent_id)?;
-        match id {
-            Some(turn) if head.as_ref().map(|record| &record.turn_id) != Some(turn) => {
-                store.archived_accounting(turn)
-            }
-            _ => Ok(head),
-        }
-    }
-
-    pub(crate) fn read_accounting(
-        &self,
-        agent_id: &str,
-        id: Option<&TurnId>,
-    ) -> Result<Option<TurnAccounting>, RuntimeError> {
-        let Some(mut total) = self.local_accounting(agent_id, id)? else {
-            return Ok(None);
-        };
-        let store = &self.persistence.store;
-        let mut pending = store.delegated_turns(&total.turn_id)?;
-        if !pending.is_empty() {
-            let mut seen = HashSet::from([total.turn_id.clone()]);
-            while let Some(child) = pending.pop() {
-                if !seen.insert(child.clone()) {
-                    continue;
-                }
-                let part = self
-                    .local_accounting(&child.agent_id, Some(&child))?
-                    .ok_or_else(|| {
-                        RuntimeError::Store(format!("Missing delegated accounting for {child:?}"))
-                    })?;
-                total.include_delegated(&part);
-                pending.extend(store.delegated_turns(&child)?);
-            }
-        }
-        Ok(Some(total))
+    pub(crate) fn reader(&self) -> super::StoreReader<'_> {
+        super::StoreReader::new(self.persistence.store.as_ref())
     }
 }

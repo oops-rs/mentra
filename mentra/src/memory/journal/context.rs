@@ -138,6 +138,10 @@ impl AgentMemoryState {
         history
     }
 
+    pub(crate) fn messages(&self) -> Vec<Message> {
+        self.history().messages
+    }
+
     pub(crate) fn context_transcript(&self) -> AgentTranscript {
         AgentTranscript::new(self.context_items().cloned().collect())
     }
