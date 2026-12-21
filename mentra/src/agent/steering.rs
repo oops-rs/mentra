@@ -25,6 +25,13 @@ struct SteeringQueues {
     follow_up_mode: QueueMode,
 }
 
+/// One consistent view of both queues for the round decision.
+#[derive(Clone, Copy)]
+pub(super) struct Queued {
+    pub steer: bool,
+    pub follow_up: bool,
+}
+
 /// Cloneable, agent-scoped handle for live steering and deferred follow-ups.
 ///
 /// Obtain this handle before calling [`Agent::run`](crate::Agent::run). `steer`
@@ -82,14 +89,6 @@ impl SteeringHandle {
     /// Sets the follow-up drain mode for subsequent would-stop boundaries.
     pub fn set_follow_up_mode(&self, mode: QueueMode) {
         self.lock().follow_up_mode = mode;
-    }
-
-    pub(crate) fn has_steer(&self) -> bool {
-        !self.lock().steer.is_empty()
-    }
-
-    pub(crate) fn has_follow_up(&self) -> bool {
-        !self.lock().follow_up.is_empty()
     }
 
     fn drain_steer(&self) -> Vec<Vec<ContentBlock>> {
@@ -158,12 +157,12 @@ impl Agent {
         result
     }
 
-    pub(super) fn has_pending_steer(&self) -> bool {
-        self.steering.has_steer()
-    }
-
-    pub(super) fn has_pending_follow_up(&self) -> bool {
-        self.steering.has_follow_up()
+    pub(super) fn queued(&self) -> Queued {
+        let queues = self.steering.lock();
+        Queued {
+            steer: !queues.steer.is_empty(),
+            follow_up: !queues.follow_up.is_empty(),
+        }
     }
 
     pub(super) fn drain_steer(&mut self) -> Option<Vec<ContentBlock>> {

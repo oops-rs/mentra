@@ -1,14 +1,18 @@
-use std::{borrow::Cow, collections::HashMap, sync::Arc, time::Duration};
+mod decision;
+
+use decision::Next;
+
+use std::{borrow::Cow, collections::HashMap, ops::ControlFlow, time::Duration};
 
 use crate::{
     ContentBlock, Message, Role,
     background::BackgroundNotification,
-    compaction::CompactionBounds,
+    compaction::CompactionBounds as RunBounds,
     error::RuntimeError,
     memory::journal::PendingTurnState,
     memory::{MemoryScope, MemorySearchRequest, build_search_query, recalled_memory_message},
     provider::Request,
-    runtime::{EarlyEnd, RunOptions, RuntimeHookEvent, control::is_transient_provider_error},
+    runtime::{RunOptions, RuntimeHookEvent, control::is_transient_provider_error},
     team::format_inbox,
     tool::{ToolCall, ToolRuntime},
     transcript::{DelegationArtifact, DelegationKind, DelegationStatus},
@@ -20,19 +24,9 @@ use super::{
     pending::InvalidToolUse,
     round_strategy::{
         ReasoningChange, RoundAdjustment, RoundBoundary, RoundContext, RoundDecision,
-        RoundStrategy, RoundToolResult,
+        RoundToolResult,
     },
 };
-
-/// How the round loop should proceed after a [`RoundStrategy`] decision.
-enum RoundFlow {
-    /// Advance to the next round (or, at the assistant boundary, return).
-    Continue,
-    /// A corrective turn was injected; run another round.
-    Inject,
-    /// End the run gracefully at this boundary.
-    Stop,
-}
 
 const MEMORY_SEARCH_TIMEOUT: Duration = Duration::from_millis(250);
 
@@ -64,267 +58,207 @@ impl<'a> TurnRunner<'a> {
     }
 
     pub(super) async fn run(&mut self) -> Result<(), RuntimeError> {
-        let mut rounds = 0usize;
-
-        loop {
-            self.options.check_limits()?;
-            // Graceful stop: end the run successfully at this round boundary (where
-            // the transcript is consistent), keeping the committed work, rather than
-            // failing and rolling back the way `cancellation` does. Lets a caller
-            // stop gathering once enough is done while preserving the context for a
-            // follow-up turn on the same agent. Recorded on the way out because a
-            // successful return says nothing about which of these two boundary
-            // checks produced it.
-            if self.options.stop_requested() {
-                self.options.record_early_end(EarlyEnd::StopRequested);
-                return Ok(());
-            }
-            // Soft aggregate token bound: usage is only known once a round has
-            // completed, so this never preempts a round in progress — it only
-            // refuses to start another one once the last round's reported usage
-            // pushed the cumulative total to or past the bound. The transcript
-            // through the last completed round stays committed, exactly like
-            // `stop` above. Reached only when no stop was requested, which is
-            // the precedence `EarlyEnd::StopRequested` documents.
-            if self.options.token_budget_exceeded() {
-                self.options.record_early_end(EarlyEnd::TokenBudget);
-                return Ok(());
-            }
-            if let Some(limit) = self.agent.max_rounds()
-                && rounds >= limit
-            {
-                return Err(RuntimeError::MaxRoundsExceeded(limit));
-            }
-
+        let mut rounds = 0;
+        while self.admit_round(rounds)? {
             rounds += 1;
             self.agent.update_run_state("awaiting_model", None)?;
-            let streamed = self.stream_turn().await?;
-            let invalid_tool_uses = streamed.pending.invalid_tool_uses().to_vec();
-            if let Err(error) = self.commit_assistant_message(&streamed.pending) {
-                self.emit_model_response_finished(
-                    streamed.attempt,
-                    false,
-                    Some(error.to_string()),
-                    None,
-                    None,
-                )?;
-                return Err(error);
-            }
-            let usage = streamed.pending.usage().cloned();
-            self.emit_model_response_finished(
-                streamed.attempt,
-                true,
-                None,
-                streamed.pending.stop_reason().map(str::to_string),
-                usage.clone(),
-            )?;
-
-            if let Some(ref usage) = usage {
-                self.agent.report_provider_usage(usage, Some(&self.options));
-            }
-
-            if !invalid_tool_uses.is_empty() {
-                self.append_invalid_tool_input_feedback(&invalid_tool_uses)?;
+            let pending = self.receive_response().await?;
+            if !pending.invalid_tool_uses().is_empty() {
+                self.append_invalid_tool_input_feedback(pending.invalid_tool_uses())?;
                 self.agent.note_round_without_task();
                 self.agent.persist_agent_record()?;
                 continue;
             }
 
-            let tool_calls = streamed.pending.ready_tool_calls()?;
-            if tool_calls.is_empty() {
-                if self.agent.has_pending_steer() {
-                    if !self.next_request_is_available(rounds)? {
-                        self.agent.note_round_without_task();
-                        return Ok(());
-                    }
-                    if let Some(content) = self.agent.drain_steer() {
-                        self.inject_round_context(content)?;
-                        self.agent.note_round_without_task();
-                        self.agent.persist_agent_record()?;
-                        continue;
-                    }
-                }
-
-                if self.agent.has_pending_follow_up() {
-                    if !self.next_request_is_available(rounds)? {
-                        self.agent.note_round_without_task();
-                        return Ok(());
-                    }
-                    if let Some(content) = self.agent.drain_follow_up() {
-                        self.inject_round_context(content)?;
-                        self.agent.note_round_without_task();
-                        self.agent.persist_agent_record()?;
-                        continue;
-                    }
-                }
-
-                if let Some(strategy) = self.options.round_strategy.clone() {
-                    let assistant_message = self
-                        .agent
-                        .last_message()
-                        .filter(|message| message.role == Role::Assistant)
-                        .cloned();
-                    let flow = self
-                        .run_round_strategy(
-                            &strategy,
-                            RoundBoundary::AssistantMessageCommitted,
-                            assistant_message.as_ref(),
-                            &[],
-                            rounds,
-                        )
-                        .await?;
-                    match flow {
-                        RoundFlow::Inject => {
-                            self.agent.note_round_without_task();
-                            self.agent.persist_agent_record()?;
-                            continue;
-                        }
-                        RoundFlow::Stop => {
-                            self.agent.note_round_without_task();
-                            return Ok(());
-                        }
-                        RoundFlow::Continue => {}
-                    }
-                }
-                // Something a tool started has answered since the model last
-                // looked (`Agent::apply_deferred`): a run does not return on
-                // an answer the model has not seen. Applied by the next
-                // `stream_turn`, like a background command's notification;
-                // unlike one, it does not wait for the next run.
-                if self.agent.has_deferred() {
-                    if !self.next_request_is_available(rounds)? {
-                        self.agent.note_round_without_task();
-                        return Ok(());
-                    }
-                    self.agent.note_round_without_task();
-                    self.agent.persist_agent_record()?;
-                    continue;
-                }
-                self.agent.note_round_without_task();
-                return Ok(());
-            }
-
-            let round_strategy = self.options.round_strategy.clone();
-            let call_names = round_strategy
-                .as_ref()
-                .map(|_| collect_tool_call_names(&tool_calls));
-
-            let execution = self
-                .tool_runtime
-                .execute_calls(self.agent, &self.options, tool_calls)
-                .await?;
-
-            let tool_results = call_names
-                .map(|names| summarize_tool_results(&execution.results, &names))
-                .unwrap_or_default();
-
-            let tool_result_message = Message {
-                role: Role::User,
-                content: execution.results,
+            let calls = pending.ready_tool_calls()?;
+            drop(pending);
+            let (boundary, results) = if calls.is_empty() {
+                (RoundBoundary::AssistantMessageCommitted, Vec::new())
+            } else {
+                let ControlFlow::Continue(results) = self.execute_tools(calls).await? else {
+                    break;
+                };
+                (RoundBoundary::ToolResultsCommitted, results)
             };
-            if execution.details.is_empty() {
-                self.agent.memory.append_message(tool_result_message)?;
-            } else {
-                self.agent
-                    .memory
-                    .append_message_with_details(tool_result_message, execution.details)?;
-            }
-            self.agent.sync_memory_snapshot();
-            if execution.successful_task {
-                self.agent.record_task_activity();
-            } else {
+
+            let proceed = self.advance(boundary, &results, rounds).await?;
+            if boundary == RoundBoundary::AssistantMessageCommitted {
                 self.agent.note_round_without_task();
-            }
-            self.agent.persist_agent_record()?;
-            if execution.end_turn {
-                return Ok(());
-            }
-
-            if self.agent.has_pending_steer() {
-                if !self.next_request_is_available(rounds)? {
-                    return Ok(());
-                }
-                if let Some(content) = self.agent.drain_steer() {
-                    self.inject_round_context(content)?;
-                    continue;
+                if proceed {
+                    self.agent.persist_agent_record()?;
                 }
             }
-
-            if let Some(strategy) = round_strategy {
-                let flow = self
-                    .run_round_strategy(
-                        &strategy,
-                        RoundBoundary::ToolResultsCommitted,
-                        None,
-                        &tool_results,
-                        rounds,
-                    )
-                    .await?;
-                if matches!(flow, RoundFlow::Stop) {
-                    return Ok(());
-                }
+            if !proceed {
+                break;
             }
         }
+        Ok(())
     }
 
-    /// Returns whether a queued injection can be followed by a provider
-    /// request. This check happens before draining so a graceful stop or a
-    /// hard run limit cannot consume queue entries that no request will see.
-    ///
-    /// The two graceful bounds are asked separately rather than as one `||` so
-    /// that the run ends reported as well as ended: this is a round boundary
-    /// like the one at the top of [`run`](Self::run), it ends the turn the same
-    /// way, and it therefore answers "why" the same way and in the same order.
-    fn next_request_is_available(&self, rounds: usize) -> Result<bool, RuntimeError> {
+    /// Only a committed assistant response can emit usage and start tools.
+    async fn receive_response(&mut self) -> Result<PendingAssistantTurn, RuntimeError> {
+        let streamed = self.stream_turn().await?;
+        if let Err(error) = self.commit_assistant_message(&streamed.pending) {
+            self.emit_model_response_finished(
+                streamed.attempt,
+                false,
+                Some(error.to_string()),
+                None,
+                None,
+            )?;
+            return Err(error);
+        }
+        let usage = streamed.pending.usage();
+        self.emit_model_response_finished(
+            streamed.attempt,
+            true,
+            None,
+            streamed.pending.stop_reason().map(str::to_string),
+            usage.cloned(),
+        )?;
+
+        if let Some(usage) = usage {
+            self.agent.report_provider_usage(usage, Some(&self.options));
+        }
+
+        Ok(streamed.pending)
+    }
+
+    /// A terminal tool closes the round after all its results are durable.
+    /// No steering or round policy may override it.
+    async fn execute_tools(
+        &mut self,
+        tool_calls: Vec<ToolCall>,
+    ) -> Result<ControlFlow<(), Vec<RoundToolResult>>, RuntimeError> {
+        let call_names = self
+            .options
+            .round_strategy
+            .as_ref()
+            .map(|_| collect_tool_call_names(&tool_calls));
+
+        let execution = self
+            .tool_runtime
+            .execute_calls(self.agent, &self.options, tool_calls)
+            .await?;
+
+        let tool_results = call_names
+            .map(|names| summarize_tool_results(&execution.results, &names))
+            .unwrap_or_default();
+
+        let tool_result_message = Message {
+            role: Role::User,
+            content: execution.results,
+        };
+        if execution.details.is_empty() {
+            self.agent.memory.append_message(tool_result_message)?;
+        } else {
+            self.agent
+                .memory
+                .append_message_with_details(tool_result_message, execution.details)?;
+        }
+        self.agent.sync_memory_snapshot();
+        if execution.successful_task {
+            self.agent.record_task_activity();
+        } else {
+            self.agent.note_round_without_task();
+        }
+        self.agent.persist_agent_record()?;
+        Ok(if execution.end_turn {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(tool_results)
+        })
+    }
+
+    /// Check before draining a queue or appending strategy input, as well as
+    /// before starting a round. A graceful stop keeps the last answer intact.
+    fn admit_round(&self, rounds: usize) -> Result<bool, RuntimeError> {
         self.options.check_limits()?;
-        if self.options.stop_requested() {
-            self.options.record_early_end(EarlyEnd::StopRequested);
+        if let ControlFlow::Break(reason) = decision::admit(
+            rounds,
+            self.agent.max_rounds(),
+            self.options.stop_requested(),
+            self.options.token_budget_exceeded(),
+        )? {
+            self.options.record_early_end(reason);
             return Ok(false);
-        }
-        if self.options.token_budget_exceeded() {
-            self.options.record_early_end(EarlyEnd::TokenBudget);
-            return Ok(false);
-        }
-        if let Some(limit) = self.agent.max_rounds()
-            && rounds >= limit
-        {
-            return Err(RuntimeError::MaxRoundsExceeded(limit));
         }
         self.agent.model_requests().check()?;
         Ok(true)
     }
 
-    /// Invokes the per-run [`RoundStrategy`] at a round boundary and applies its
-    /// decision: any model/reasoning switch, then any corrective injection. The
-    /// returned [`RoundFlow`] tells the loop whether to continue, treat the round
-    /// as injected, or stop gracefully.
-    async fn run_round_strategy(
+    /// Consult at most one strategy at either committed boundary. Take a
+    /// fresh snapshot after awaiting it, since a deferred answer or input
+    /// can arrive while the host decides.
+    async fn advance(
         &mut self,
-        strategy: &Arc<dyn RoundStrategy>,
         boundary: RoundBoundary,
-        assistant_message: Option<&Message>,
-        tool_results: &[RoundToolResult],
+        results: &[RoundToolResult],
         rounds: usize,
-    ) -> Result<RoundFlow, RuntimeError> {
-        let context = RoundContext::new(
-            boundary,
-            assistant_message,
-            tool_results,
-            rounds,
-            self.agent.model_requests().issued(),
-            self.transport_retries,
-        );
-        match strategy.on_round(context).await {
-            RoundDecision::Continue(adjustment) => {
-                self.apply_round_adjustment(adjustment)?;
-                Ok(RoundFlow::Continue)
+    ) -> Result<bool, RuntimeError> {
+        let mut strategy = self.options.round_strategy.clone();
+        loop {
+            let action = decision::next(
+                boundary,
+                self.agent.queued(),
+                strategy.is_some(),
+                boundary == RoundBoundary::AssistantMessageCommitted && self.agent.has_deferred(),
+            );
+            match action {
+                Next::Finish => return Ok(false),
+                Next::Request => return Ok(true),
+                Next::Steer | Next::FollowUp => {
+                    if !self.admit_round(rounds)? {
+                        return Ok(false);
+                    }
+                    let content = if action == Next::Steer {
+                        self.agent.drain_steer()
+                    } else {
+                        self.agent.drain_follow_up()
+                    };
+                    if let Some(content) = content {
+                        self.inject_round_context(content)?;
+                        return Ok(true);
+                    }
+                    // A concurrent clear won the race. Re-evaluate what remains.
+                }
+                Next::Consult => {
+                    let policy = strategy
+                        .take()
+                        .expect("decision requires an available strategy");
+                    let assistant = match boundary {
+                        RoundBoundary::AssistantMessageCommitted => self
+                            .agent
+                            .last_message()
+                            .filter(|m| m.role == Role::Assistant),
+                        RoundBoundary::ToolResultsCommitted => None,
+                    };
+                    let context = RoundContext::new(
+                        boundary,
+                        assistant,
+                        results,
+                        rounds,
+                        self.agent.model_requests().issued(),
+                        self.transport_retries,
+                    );
+                    let decision = RunBounds::from_run_options(&self.options)
+                        .guard(policy.on_round(context))
+                        .await?;
+                    self.options.check_limits()?;
+                    match decision {
+                        RoundDecision::Stop => return Ok(false),
+                        RoundDecision::Continue(adjust) => self.apply_round_adjustment(adjust)?,
+                        RoundDecision::Inject { content, adjust } => {
+                            if !self.admit_round(rounds)? {
+                                return Ok(false);
+                            }
+                            self.apply_round_adjustment(adjust)?;
+                            self.inject_round_context(content)?;
+                            return Ok(true);
+                        }
+                    }
+                }
             }
-            RoundDecision::Inject { content, adjust } => {
-                self.apply_round_adjustment(adjust)?;
-                self.inject_round_context(content)?;
-                Ok(RoundFlow::Inject)
-            }
-            RoundDecision::Stop => Ok(RoundFlow::Stop),
         }
     }
 
@@ -400,7 +334,7 @@ impl<'a> TurnRunner<'a> {
             provider_request_options,
         };
         let mut attempt = 0usize;
-        let bounds = CompactionBounds::from_run_options(&self.options);
+        let bounds = RunBounds::from_run_options(&self.options);
         let stream = loop {
             self.options.check_limits()?;
             self.agent.model_requests().reserve()?;
@@ -484,7 +418,6 @@ impl<'a> TurnRunner<'a> {
     }
 
     async fn stream_turn(&mut self) -> Result<StreamedTurn, RuntimeError> {
-        self.agent.model_requests().check()?;
         self.agent.inject_team_inbox()?;
         self.agent.inject_background_notifications()?;
         self.agent.apply_deferred()?;
@@ -493,7 +426,7 @@ impl<'a> TurnRunner<'a> {
         // The compaction about to happen is part of this turn, so it runs
         // under this turn's bounds: a cancel mid-summarization ends the run
         // instead of waiting for the summarizer.
-        let compaction_bounds = CompactionBounds::from_run_options(&self.options);
+        let compaction_bounds = RunBounds::from_run_options(&self.options);
         self.agent
             .auto_compact_if_needed(&compaction_bounds, Some(&self.options))
             .await?;
@@ -700,7 +633,7 @@ impl<'a> TurnRunner<'a> {
 
 /// Builds a `tool_use_id -> tool_name` map from the round's tool calls so a
 /// committed tool result (which carries only `tool_use_id`) can be summarized
-/// with its originating tool name for a [`RoundStrategy`].
+/// with its originating tool name for a [`super::RoundStrategy`].
 fn collect_tool_call_names(calls: &[ToolCall]) -> HashMap<String, String> {
     calls
         .iter()
@@ -709,7 +642,7 @@ fn collect_tool_call_names(calls: &[ToolCall]) -> HashMap<String, String> {
 }
 
 /// Summarizes committed tool-result blocks into provider-neutral
-/// [`RoundToolResult`]s for a [`RoundStrategy`], correlating each result with its
+/// [`RoundToolResult`]s for a [`super::RoundStrategy`], correlating each result with its
 /// originating tool name via `names`.
 fn summarize_tool_results(
     results: &[ContentBlock],

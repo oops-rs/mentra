@@ -552,3 +552,81 @@ async fn local_summary_and_main_request_share_one_attempt_counter() {
     assert_eq!(counts, [(1, 1), (1, 2)]);
     assert_eq!(provider.recorded_requests().await.len(), 3);
 }
+
+/// These decisions arrive after the provider reply, while the driver is
+/// waiting on user-supplied policy.
+struct InterruptStrategy {
+    token: crate::runtime::CancellationToken,
+    hard: bool,
+}
+
+#[async_trait]
+impl RoundStrategy for InterruptStrategy {
+    async fn on_round(&self, _ctx: RoundContext<'_>) -> RoundDecision {
+        self.token.cancel();
+        if self.hard {
+            return std::future::pending().await;
+        }
+        RoundDecision::inject(vec![ContentBlock::text("unseen instruction")])
+    }
+}
+
+#[tokio::test]
+async fn a_stop_during_strategy_keeps_the_last_answer_and_skips_injection() {
+    let model = model_info("model", BuiltinProvider::Anthropic);
+    let provider = ScriptedProvider::new(
+        BuiltinProvider::Anthropic,
+        vec![model.clone()],
+        vec![text_stream(&model.id, "answer")],
+    );
+    let runtime = Runtime::empty_builder()
+        .with_store(crate::runtime::VolatileRuntimeStore::new())
+        .with_provider_instance(provider)
+        .build()
+        .unwrap();
+    let mut agent = runtime.spawn("agent", model).unwrap();
+    let token = crate::runtime::CancellationToken::default();
+    let result = agent
+        .run(
+            vec![ContentBlock::text("question")],
+            RunOptions {
+                stop: Some(token.clone()),
+                round_strategy: Some(Arc::new(InterruptStrategy { token, hard: false })),
+                ..Default::default()
+            },
+        )
+        .await;
+    assert_eq!(result.unwrap().text(), "answer");
+    assert_eq!(agent.history().len(), 2);
+}
+
+#[tokio::test]
+async fn a_cancelled_strategy_cannot_hold_the_run_open() {
+    let model = model_info("model", BuiltinProvider::Anthropic);
+    let provider = ScriptedProvider::new(
+        BuiltinProvider::Anthropic,
+        vec![model.clone()],
+        vec![text_stream(&model.id, "answer")],
+    );
+    let runtime = Runtime::empty_builder()
+        .with_store(crate::runtime::VolatileRuntimeStore::new())
+        .with_provider_instance(provider)
+        .build()
+        .unwrap();
+    let mut agent = runtime.spawn("agent", model).unwrap();
+    let token = crate::runtime::CancellationToken::default();
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        agent.run(
+            vec![ContentBlock::text("question")],
+            RunOptions {
+                cancellation: Some(token.clone()),
+                round_strategy: Some(Arc::new(InterruptStrategy { token, hard: true })),
+                ..Default::default()
+            },
+        ),
+    )
+    .await
+    .expect("cancel must interrupt pending strategy");
+    assert!(matches!(result, Err(RuntimeError::Cancelled)));
+}

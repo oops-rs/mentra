@@ -670,3 +670,45 @@ fn send_text_response(
         tx.send(Ok(event)).expect("stream receiver remains alive");
     }
 }
+
+#[tokio::test]
+async fn a_steer_arriving_during_policy_is_considered_before_returning() {
+    struct SteerOnce(SteeringHandle);
+    #[async_trait]
+    impl RoundStrategy for SteerOnce {
+        async fn on_round(&self, ctx: RoundContext<'_>) -> RoundDecision {
+            if ctx.rounds_completed() == 1 {
+                self.0.steer(vec![ContentBlock::text("late steer")]);
+            }
+            RoundDecision::proceed()
+        }
+    }
+    let model = model_info("model", BuiltinProvider::Anthropic);
+    let provider = ScriptedProvider::new(
+        BuiltinProvider::Anthropic,
+        vec![model.clone()],
+        vec![
+            text_stream(&model.id, "draft"),
+            text_stream(&model.id, "revised"),
+        ],
+    );
+    let runtime = Runtime::empty_builder()
+        .with_store(VolatileRuntimeStore::new())
+        .with_provider_instance(provider.clone())
+        .build()
+        .unwrap();
+    let mut agent = runtime.spawn("agent", model).unwrap();
+    let strategy = Arc::new(SteerOnce(agent.steering_handle()));
+    let result = agent
+        .run(
+            vec![ContentBlock::text("question")],
+            RunOptions::default().with_round_strategy(strategy),
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.text(), "revised");
+    let requests = provider.recorded_requests().await;
+    assert_eq!(requests.len(), 2);
+    assert!(request_contains(&requests[1].messages, "late steer"));
+    assert!(!agent.steering_handle().has_pending());
+}
