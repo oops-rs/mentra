@@ -740,20 +740,12 @@ impl Runtime {
         agent_id: &str,
         audience: Option<crate::tool::ToolAudience>,
     ) -> Result<Agent, RuntimeError> {
-        let Some(state) = self.handle.store().load_agent(agent_id)? else {
-            return Err(RuntimeError::Store(format!(
-                "No persisted agent with id '{agent_id}'"
-            )));
-        };
-        let provider = self
-            .provider_registry
-            .read()
-            .expect("provider registry poisoned")
-            .get_provider(Some(&state.record.provider_id))
-            .ok_or_else(|| {
-                RuntimeError::ProviderNotFound(Some(state.record.provider_id.clone()))
-            })?;
-        Agent::from_loaded(self.handle.with_tool_audience(audience), state, provider)
+        Agent::restore(
+            self.handle.with_tool_audience(audience),
+            agent_id,
+            None,
+            None,
+        )
     }
 
     /// Borrow the same read-only view available directly from the store.
@@ -803,21 +795,19 @@ impl Runtime {
             .handle
             .store()
             .list_agents_by_runtime(runtime_identifier)?;
+        let claimed = states
+            .into_iter()
+            .map(|state| {
+                Agent::restore(
+                    self.handle.with_tool_audience(audience.clone()),
+                    &state.record.id,
+                    Some(runtime_identifier),
+                    None,
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         let mut agents = Vec::new();
-        for state in states {
-            let provider = self
-                .provider_registry
-                .read()
-                .expect("provider registry poisoned")
-                .get_provider(Some(&state.record.provider_id))
-                .ok_or_else(|| {
-                    RuntimeError::ProviderNotFound(Some(state.record.provider_id.clone()))
-                })?;
-            let agent = Agent::from_loaded(
-                self.handle.with_tool_audience(audience.clone()),
-                state,
-                provider,
-            )?;
+        for agent in claimed {
             if agent.is_teammate() {
                 agent.revive_teammate_actor()?;
             } else {
@@ -850,19 +840,10 @@ impl Runtime {
     /// Restores every persisted agent known to the runtime store.
     pub fn resume_all(&self) -> Result<Vec<Agent>, RuntimeError> {
         let states = self.handle.store().list_agents()?;
-        let mut agents = Vec::new();
-        for state in states {
-            let provider = self
-                .provider_registry
-                .read()
-                .expect("provider registry poisoned")
-                .get_provider(Some(&state.record.provider_id))
-                .ok_or_else(|| {
-                    RuntimeError::ProviderNotFound(Some(state.record.provider_id.clone()))
-                })?;
-            agents.push(Agent::from_loaded(self.handle.clone(), state, provider)?);
-        }
-        Ok(agents)
+        states
+            .into_iter()
+            .map(|state| Agent::restore(self.handle.clone(), &state.record.id, None, None))
+            .collect()
     }
 }
 
@@ -1263,7 +1244,7 @@ impl Runtime {
     /// applied before registration, then runtime identity and tool audience
     /// refine persistence and live visibility without changing that policy.
     /// [`Session::new_with_parts`] installs the outer permission authorizer only
-    /// after `Agent::new` or `Agent::from_loaded` exposes the stable agent id,
+    /// after `Agent::new` or `Agent::restore` exposes the stable agent id,
     /// preserving every scoped handle service assembled here.
     fn session_scoped_handle(
         &self,
@@ -1387,23 +1368,7 @@ impl Runtime {
         let (event_tx, _) = broadcast::channel(512);
         let pending_permissions = PendingPermissionStore::new();
         let session_handle = self.session_scoped_handle(&event_tx, policy, None, tool_audience);
-        let Some(mut state) = self.handle.store().load_agent(agent_id)? else {
-            return Err(RuntimeError::Store(format!(
-                "No persisted agent with id '{agent_id}'"
-            )));
-        };
-        let provider = self
-            .provider_registry
-            .read()
-            .expect("provider registry poisoned")
-            .get_provider(Some(&state.record.provider_id))
-            .ok_or_else(|| {
-                RuntimeError::ProviderNotFound(Some(state.record.provider_id.clone()))
-            })?;
-        if let Some(identifier) = runtime_identifier {
-            state.record.runtime_identifier = identifier.to_string();
-        }
-        let agent = Agent::from_loaded(session_handle, state, provider)?;
+        let agent = Agent::restore(session_handle, agent_id, None, runtime_identifier)?;
         let metadata = SessionMetadata::new(session_id.clone(), agent.name(), agent.model());
         let session = Session::new_with_parts(
             session_id,

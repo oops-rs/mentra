@@ -1,5 +1,7 @@
 mod agents;
 mod construction;
+mod lease;
+pub(crate) use lease::AgentLease;
 mod execution;
 mod tooling;
 
@@ -48,7 +50,7 @@ pub struct RuntimeHandle {
     tool_audience: Option<ToolAudience>,
     runtime_instance_id: String,
     persisted_runtime_identifier: Arc<str>,
-    lease_keys: Arc<Mutex<BTreeSet<String>>>,
+    lease: Option<Arc<AgentLease>>,
     agent_contexts: Arc<RwLock<HashMap<String, AgentExecutionConfig>>>,
     provider_registry: Arc<RwLock<ProviderRegistry>>,
 }
@@ -103,26 +105,6 @@ pub(crate) struct AgentExecutionConfig {
     pub(crate) memory_tool_search_limit: usize,
     pub(crate) auto_route_shell: bool,
     pub(crate) is_teammate: bool,
-}
-
-impl Drop for RuntimeHandle {
-    fn drop(&mut self) {
-        if Arc::strong_count(&self.lease_keys) != 1 {
-            return;
-        }
-
-        let lease_keys = {
-            let lease_keys = self.lease_keys.lock().expect("lease key registry poisoned");
-            lease_keys.iter().cloned().collect::<Vec<_>>()
-        };
-
-        for key in lease_keys {
-            let _ = self
-                .persistence
-                .store
-                .release_lease(&key, &self.runtime_instance_id);
-        }
-    }
 }
 
 impl RuntimeHandle {
@@ -223,7 +205,7 @@ impl RuntimeHandle {
             tool_audience: self.tool_audience.clone(),
             runtime_instance_id: self.runtime_instance_id.clone(),
             persisted_runtime_identifier: self.persisted_runtime_identifier.clone(),
-            lease_keys: self.lease_keys.clone(),
+            lease: self.lease.clone(),
             agent_contexts: self.agent_contexts.clone(),
             provider_registry,
         }
@@ -243,7 +225,7 @@ mod tests {
         let executor = handle.execution.executor.clone();
         let policy = handle.execution.policy.clone();
         let tool_registry = handle.tooling.tool_registry.clone();
-        let lease_keys = handle.lease_keys.clone();
+
         let agent_contexts = handle.agent_contexts.clone();
         let provider_registry = handle.provider_registry.clone();
         let runtime_instance_id = handle.runtime_instance_id.clone();
@@ -261,7 +243,7 @@ mod tests {
         assert!(Arc::ptr_eq(&rebound.execution.executor, &executor));
         assert!(Arc::ptr_eq(&rebound.execution.policy, &policy));
         assert!(Arc::ptr_eq(&rebound.tooling.tool_registry, &tool_registry));
-        assert!(Arc::ptr_eq(&rebound.lease_keys, &lease_keys));
+        assert!(rebound.lease.is_none());
         assert!(Arc::ptr_eq(&rebound.agent_contexts, &agent_contexts));
         assert!(Arc::ptr_eq(&rebound.provider_registry, &provider_registry));
     }

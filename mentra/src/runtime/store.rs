@@ -219,6 +219,8 @@ pub trait AuditStore: Send + Sync {
 /// Leases coordinate exclusive ownership when multiple runtime processes may try
 /// to resume the same persisted agents.
 pub trait LeaseStore: Send + Sync {
+    /// A TTL of [`Duration::MAX`] holds the claim until its owner releases
+    /// it or is known to have died. A live writer must not time out.
     fn acquire_lease(&self, key: &str, owner: &str, ttl: Duration) -> Result<bool, RuntimeError>;
     fn release_lease(&self, key: &str, owner: &str) -> Result<(), RuntimeError>;
 }

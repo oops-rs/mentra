@@ -145,6 +145,7 @@ impl BackgroundTaskManager {
         &self,
         agent_id: &str,
         request: CommandRequest,
+        lease: Option<Arc<crate::runtime::handle::AgentLease>>,
     ) -> Result<BackgroundTaskSummary, String> {
         if let Some(error) = self
             .inner
@@ -206,6 +207,9 @@ impl BackgroundTaskManager {
         tokio::spawn(async move {
             let completed = execute_task(task_id, request, executor).await;
             manager.finish_task(&agent_id, completed);
+            // No second writer may recover this job while its executor
+            // can still publish a result, even after its Agent was dropped.
+            drop(lease);
         });
 
         Ok(summary)

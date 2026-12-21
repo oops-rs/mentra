@@ -30,6 +30,92 @@ use super::support::{
 };
 
 #[tokio::test]
+async fn refused_resume_cannot_recover_the_live_writers_run() {
+    let store = temp_store("exclusive-recovery");
+    let model = model_info("model", BuiltinProvider::Anthropic);
+    let (stream, _tx) = controlled_stream();
+    let build = |scripts| {
+        Runtime::empty_builder()
+            .with_store(store.clone())
+            .with_provider_instance(ScriptedProvider::new(
+                BuiltinProvider::Anthropic,
+                vec![model.clone()],
+                scripts,
+            ))
+            .build()
+            .unwrap()
+    };
+    let first = build(vec![stream]);
+    let second = build(vec![]);
+    let mut agent = first.spawn("agent", model.clone()).unwrap();
+    let id = agent.id().to_owned();
+    let mut snapshot = agent.watch_snapshot();
+    {
+        let run = agent.send(vec![ContentBlock::text("still running")]);
+        tokio::select! {
+            _ = run => panic!("stream unexpectedly completed"),
+            () = wait_for_status(&mut snapshot, AgentStatus::Streaming) => {}
+        }
+    }
+    let journal = || store.load_agent(&id).unwrap().unwrap().memory;
+    let before = journal();
+    assert!(before.run.is_some());
+    for error in [
+        second.resume_agent(&id).err(),
+        second.resume_session(&id).err(),
+        second.resume("default").err(),
+        second.resume_all().err(),
+    ] {
+        assert!(matches!(
+            error,
+            Some(crate::error::RuntimeError::LeaseUnavailable(_))
+        ));
+    }
+    let after = journal();
+    assert_eq!(after.revision, before.revision);
+    assert_eq!(after.transcript, before.transcript);
+    assert_eq!(after.run.unwrap().run_id, before.run.unwrap().run_id);
+    drop(agent);
+    let resumed = second.resume_agent(&id).unwrap();
+    assert!(resumed.history().is_empty());
+    assert!(journal().run.is_none());
+}
+
+#[test]
+fn failed_admission_releases_the_claim_and_old_drop_cannot_unlock_a_successor() {
+    let store = temp_store("lease-generations");
+    let build = |provider| {
+        Runtime::empty_builder()
+            .with_store(store.clone())
+            .with_provider_instance(ScriptedProvider::new(provider, vec![], vec![]))
+            .build()
+            .unwrap()
+    };
+    let first = build(BuiltinProvider::Anthropic);
+    let missing = build(BuiltinProvider::OpenAI);
+    let agent = first
+        .spawn("owner", model_info("model", BuiltinProvider::Anthropic))
+        .unwrap();
+    let id = agent.id().to_owned();
+    drop(agent);
+    assert!(matches!(
+        missing.resume_agent(&id),
+        Err(crate::error::RuntimeError::ProviderNotFound(_))
+    ));
+    let old = first.resume_agent(&id).unwrap();
+    clear_leases(&store);
+    let second = build(BuiltinProvider::Anthropic);
+    let current = second.resume_agent(&id).unwrap();
+    drop(old);
+    assert!(matches!(
+        first.resume_agent(&id),
+        Err(crate::error::RuntimeError::LeaseUnavailable(_))
+    ));
+    drop(current);
+    first.resume_agent(&id).unwrap();
+}
+
+#[tokio::test]
 async fn runtime_startup_preserves_memory_until_resume_and_resume_rolls_back_pending_turn() {
     let model = model_info("model", BuiltinProvider::Anthropic);
     let store = temp_store("pending-recovery");

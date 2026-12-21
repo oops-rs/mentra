@@ -126,7 +126,7 @@ impl RuntimeHandle {
         config: AgentExecutionConfig,
         observer: &AgentObserver,
     ) -> Result<(), RuntimeError> {
-        self.acquire_agent_lease(agent_id)?;
+        debug_assert!(self.lease.is_some());
         self.collaboration
             .background_tasks
             .register_agent(BackgroundRegistration {
@@ -153,26 +153,6 @@ impl RuntimeHandle {
             .expect("agent context registry poisoned")
             .insert(agent_id.to_string(), config);
         Ok(())
-    }
-
-    pub fn acquire_agent_lease(&self, agent_id: &str) -> Result<(), RuntimeError> {
-        let key = format!("agent:{agent_id}");
-        let acquired = self.persistence.store.acquire_lease(
-            &key,
-            &self.runtime_instance_id,
-            Duration::from_secs(3600),
-        )?;
-        if acquired {
-            self.lease_keys
-                .lock()
-                .expect("lease key registry poisoned")
-                .insert(key);
-            Ok(())
-        } else {
-            Err(RuntimeError::LeaseUnavailable(format!(
-                "Agent '{agent_id}' is already leased by another runtime"
-            )))
-        }
     }
 
     pub(crate) fn agent_config(&self, agent_id: &str) -> Result<AgentExecutionConfig, String> {

@@ -1143,7 +1143,11 @@ impl LeaseStore for SqliteRuntimeStore {
         let inserted = tx
             .execute(
                 "INSERT OR IGNORE INTO leases (key, owner, expires_at) VALUES (?1, ?2, ?3)",
-                params![key, owner, now + ttl.as_secs() as i64],
+                params![
+                    key,
+                    owner,
+                    now.saturating_add(i64::try_from(ttl.as_secs()).unwrap_or(i64::MAX))
+                ],
             )
             .map_err(sqlite_error)?;
         tx.commit().map_err(sqlite_error)?;
@@ -1734,7 +1738,9 @@ fn prune_stale_runtime_leases(tx: &rusqlite::Transaction<'_>) -> Result<(), Runt
 fn runtime_owner_is_stale(owner: &str) -> bool {
     let Some(pid) = owner
         .strip_prefix("runtime-")
+        .and_then(|value| value.split(':').next())
         .and_then(|value| value.parse::<u32>().ok())
+        .filter(|pid| *pid > 0 && *pid <= i32::MAX as u32)
     else {
         return false;
     };

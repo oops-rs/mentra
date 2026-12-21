@@ -36,7 +36,7 @@ use crate::{
     memory::journal::{AgentMemory, AgentMemoryState as MemoryState},
     provider::{Provider, ProviderId, ToolChoice},
     runtime::{
-        LoadedAgentState, RuntimeIntrinsicTool, TaskItem,
+        RuntimeIntrinsicTool, TaskItem,
         handle::{AgentExecutionConfig, AgentObserver, RuntimeHandle},
     },
     team::TeamMessage,
@@ -272,7 +272,6 @@ impl Agent {
         // chain and turn affinity are not the ones the last agent left
         // behind. See `crate::provider::conversation_scoped`.
         let provider = crate::provider::conversation_scoped(provider);
-        let store = runtime.store();
         let agent_id = format!(
             "agent-{:x}-{}",
             std::time::SystemTime::now()
@@ -281,7 +280,8 @@ impl Agent {
                 .as_nanos(),
             NEXT_AGENT_ID.fetch_add(1, Ordering::Relaxed)
         );
-        let memory = AgentMemory::new(agent_id.clone(), store.clone(), MemoryState::default());
+        let runtime = runtime.claim_agent(&agent_id)?;
+        let memory = AgentMemory::new(agent_id.clone(), runtime.store(), MemoryState::default());
         let event_bus = AgentEventBus::new(256);
         let memory_view = memory.snapshot_view();
         let snapshot = AgentSnapshot {
@@ -350,11 +350,26 @@ impl Agent {
         Ok(agent)
     }
 
-    pub(crate) fn from_loaded(
+    pub(crate) fn restore(
         runtime: RuntimeHandle,
-        mut state: LoadedAgentState,
-        provider: Arc<dyn Provider>,
+        id: &str,
+        required_identifier: Option<&str>,
+        retag: Option<Arc<str>>,
     ) -> Result<Self, RuntimeError> {
+        let (runtime, mut state) = runtime.load_for_recovery(id)?;
+        if required_identifier.is_some_and(|expected| state.record.runtime_identifier != expected) {
+            return Err(RuntimeError::Store(format!(
+                "Agent '{id}' changed runtime during resume"
+            )));
+        }
+        let provider = runtime
+            .get_provider(Some(&state.record.provider_id))
+            .ok_or_else(|| {
+                RuntimeError::ProviderNotFound(Some(state.record.provider_id.clone()))
+            })?;
+        if let Some(identifier) = retag {
+            state.record.runtime_identifier = identifier.to_string();
+        }
         // As in `new`: a resumed agent resumes a transcript, not a chain — no
         // chain head is persisted — so it starts on its own conversation
         // rather than inheriting whatever the shared scope holds right now.

@@ -103,9 +103,11 @@ impl RuntimeHandle {
             return Err(detail);
         }
 
-        self.collaboration
-            .background_tasks
-            .start_task(agent_id, command_request)
+        self.collaboration.background_tasks.start_task(
+            agent_id,
+            command_request,
+            self.lease.clone(),
+        )
     }
 
     pub fn check_background_task(

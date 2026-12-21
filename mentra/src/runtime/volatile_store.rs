@@ -84,7 +84,7 @@ struct RunRecord {
 
 struct LeaseEntry {
     owner: String,
-    expires_at: Instant,
+    expires_at: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -410,7 +410,9 @@ impl LeaseStore for VolatileRuntimeStore {
     fn acquire_lease(&self, key: &str, owner: &str, ttl: Duration) -> Result<bool, RuntimeError> {
         let mut state = self.lock();
         let now = Instant::now();
-        state.leases.retain(|_, lease| lease.expires_at > now);
+        state
+            .leases
+            .retain(|_, lease| lease.expires_at.is_none_or(|until| until > now));
         if state.leases.contains_key(key) {
             return Ok(false);
         }
@@ -418,7 +420,7 @@ impl LeaseStore for VolatileRuntimeStore {
             key.to_string(),
             LeaseEntry {
                 owner: owner.to_string(),
-                expires_at: now + ttl,
+                expires_at: now.checked_add(ttl),
             },
         );
         Ok(true)

@@ -120,7 +120,7 @@ impl RuntimeHandle {
             tool_audience: None,
             runtime_instance_id,
             persisted_runtime_identifier: Arc::<str>::from("default"),
-            lease_keys: Arc::new(Mutex::new(BTreeSet::new())),
+            lease: None,
             agent_contexts: Arc::new(RwLock::new(HashMap::new())),
             provider_registry: Arc::new(RwLock::new(ProviderRegistry::default())),
         }
@@ -175,7 +175,7 @@ impl RuntimeHandle {
             tool_audience: self.tool_audience.clone(),
             runtime_instance_id: format!("runtime-{}", std::process::id()),
             persisted_runtime_identifier: self.persisted_runtime_identifier.clone(),
-            lease_keys: Arc::new(Mutex::new(BTreeSet::new())),
+            lease: None,
             agent_contexts: Arc::new(RwLock::new(HashMap::new())),
             provider_registry: self.provider_registry.clone(),
         }
@@ -218,7 +218,7 @@ impl RuntimeHandle {
             tool_audience: self.tool_audience.clone(),
             runtime_instance_id: format!("runtime-{}", std::process::id()),
             persisted_runtime_identifier: self.persisted_runtime_identifier.clone(),
-            lease_keys: Arc::new(Mutex::new(BTreeSet::new())),
+            lease: None,
             agent_contexts: Arc::new(RwLock::new(HashMap::new())),
             provider_registry: self.provider_registry.clone(),
         }
@@ -261,7 +261,7 @@ impl RuntimeHandle {
             tool_audience: self.tool_audience.clone(),
             runtime_instance_id: format!("runtime-{}", std::process::id()),
             persisted_runtime_identifier: self.persisted_runtime_identifier.clone(),
-            lease_keys: Arc::new(Mutex::new(BTreeSet::new())),
+            lease: None,
             agent_contexts: Arc::new(RwLock::new(HashMap::new())),
             provider_registry: self.provider_registry.clone(),
         }
@@ -301,7 +301,7 @@ impl RuntimeHandle {
             tool_audience: self.tool_audience.clone(),
             runtime_instance_id: format!("runtime-{}", std::process::id()),
             persisted_runtime_identifier: self.persisted_runtime_identifier.clone(),
-            lease_keys: Arc::new(Mutex::new(BTreeSet::new())),
+            lease: None,
             agent_contexts: Arc::new(RwLock::new(HashMap::new())),
             provider_registry: self.provider_registry.clone(),
         }
@@ -344,7 +344,7 @@ impl RuntimeHandle {
             tool_audience: self.tool_audience.clone(),
             runtime_instance_id: format!("runtime-{}", std::process::id()),
             persisted_runtime_identifier: self.persisted_runtime_identifier.clone(),
-            lease_keys: Arc::new(Mutex::new(BTreeSet::new())),
+            lease: None,
             agent_contexts: Arc::new(RwLock::new(HashMap::new())),
             provider_registry: self.provider_registry.clone(),
         }
@@ -387,7 +387,7 @@ impl RuntimeHandle {
             tool_audience: self.tool_audience.clone(),
             runtime_instance_id: format!("runtime-{}", std::process::id()),
             persisted_runtime_identifier: self.persisted_runtime_identifier.clone(),
-            lease_keys: Arc::new(Mutex::new(BTreeSet::new())),
+            lease: None,
             agent_contexts: Arc::new(RwLock::new(HashMap::new())),
             provider_registry: self.provider_registry.clone(),
         }
@@ -428,7 +428,7 @@ impl RuntimeHandle {
             tool_audience: self.tool_audience.clone(),
             runtime_instance_id: format!("runtime-{}", std::process::id()),
             persisted_runtime_identifier: runtime_identifier.into(),
-            lease_keys: Arc::new(Mutex::new(BTreeSet::new())),
+            lease: None,
             agent_contexts: Arc::new(RwLock::new(HashMap::new())),
             provider_registry: self.provider_registry.clone(),
         }
@@ -471,7 +471,7 @@ impl RuntimeHandle {
             tool_audience: self.tool_audience.clone(),
             runtime_instance_id: format!("runtime-{}", std::process::id()),
             persisted_runtime_identifier: self.persisted_runtime_identifier.clone(),
-            lease_keys: Arc::new(Mutex::new(BTreeSet::new())),
+            lease: None,
             agent_contexts: Arc::new(RwLock::new(HashMap::new())),
             provider_registry: self.provider_registry.clone(),
         }
@@ -509,7 +509,7 @@ impl RuntimeHandle {
             tool_audience: self.tool_audience.clone(),
             runtime_instance_id: format!("runtime-{}", std::process::id()),
             persisted_runtime_identifier: self.persisted_runtime_identifier.clone(),
-            lease_keys: Arc::new(Mutex::new(BTreeSet::new())),
+            lease: None,
             agent_contexts: Arc::new(RwLock::new(HashMap::new())),
             provider_registry: self.provider_registry.clone(),
         }
