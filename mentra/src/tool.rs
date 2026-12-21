@@ -892,11 +892,7 @@ impl ToolRegistry {
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        borrow::Cow,
-        collections::BTreeMap,
-        sync::atomic::{AtomicUsize, Ordering},
-    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use serde_json::json;
 
@@ -1035,8 +1031,10 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "http-providers")]
     #[test]
     fn builtin_shell_and_files_tools_serialize_as_non_strict_responses_functions() {
+        use std::{borrow::Cow, collections::BTreeMap};
         let mut registry = ToolRegistry::default();
         registry.register_builtin_tools(FileToolProfile::default());
 

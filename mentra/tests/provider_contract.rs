@@ -65,6 +65,7 @@ async fn a_runtime_provider_round_trips_through_the_protocol_registry() {
     );
 }
 
+#[cfg(feature = "http-providers")]
 #[test]
 fn a_protocol_adapter_uses_the_same_registration_entry_point() {
     let adapter = provider_core::responses::openai("never-contacted");
@@ -79,6 +80,7 @@ fn a_protocol_adapter_uses_the_same_registration_entry_point() {
     assert_eq!(runtime.providers(), [expected.descriptor]);
 }
 
+#[cfg(feature = "http-providers")]
 #[test]
 fn replacing_a_preset_drops_its_old_embedding_credentials() {
     let mut registry = provider_core::ProviderRegistry::default();

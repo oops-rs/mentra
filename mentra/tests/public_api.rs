@@ -1,13 +1,16 @@
 use std::{
     collections::{HashSet, VecDeque},
-    io::{Read, Write},
-    net::TcpListener,
     sync::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
-    thread,
     time::{SystemTime, UNIX_EPOCH},
+};
+#[cfg(feature = "http-providers")]
+use std::{
+    io::{Read, Write},
+    net::TcpListener,
+    thread,
 };
 
 use async_trait::async_trait;
@@ -1054,6 +1057,7 @@ async fn resolve_model_supports_openrouter_provider() {
     );
 }
 
+#[cfg(feature = "http-providers")]
 #[tokio::test]
 async fn resolve_model_supports_ollama_provider_registration() {
     let runtime = Runtime::empty_builder()
@@ -1076,6 +1080,7 @@ async fn resolve_model_supports_ollama_provider_registration() {
     );
 }
 
+#[cfg(feature = "http-providers")]
 #[tokio::test]
 async fn resolve_model_supports_lmstudio_provider_registration() {
     let runtime = Runtime::empty_builder()
@@ -1118,6 +1123,7 @@ async fn resolve_model_reports_missing_provider() {
     ));
 }
 
+#[cfg(feature = "http-providers")]
 #[tokio::test]
 async fn runtime_accepts_provider_core_openai_compatible_instances() {
     let provider_id = ProviderId::new("custom-openai-compatible");
@@ -1680,6 +1686,7 @@ fn now_nanos() -> u128 {
         .as_nanos()
 }
 
+#[cfg(feature = "http-providers")]
 fn spawn_models_server(response_body: &str) -> (String, thread::JoinHandle<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind test server");
     let addr = listener.local_addr().expect("read listener addr");
@@ -1728,6 +1735,7 @@ fn model_with_created_at(id: &str, provider: BuiltinProvider, unix_timestamp: i6
     model
 }
 
+#[cfg(feature = "http-providers")]
 #[test]
 fn an_openai_compatible_endpoint_can_be_registered_before_the_runtime_exists() {
     // A host that must settle its provider before it has a runtime could not

@@ -30,7 +30,7 @@ use crate::{
     },
     tool::ExecutableTool,
 };
-use mentra_provider::{BuiltinProvider, ModelInfo, ModelSelector, ProviderDescriptor, ProviderId};
+use mentra_provider::{ModelInfo, ModelSelector, ProviderDescriptor, ProviderId};
 
 pub use builder::RuntimeBuilder;
 pub use control::sandbox::{ExecutionEnvironment, detect_environment};
@@ -915,65 +915,6 @@ impl Runtime {
         self.handle.request_defaults.state_mode
     }
 
-    /// Registers a builtin provider from an API key.
-    pub fn register_provider(
-        &mut self,
-        id: BuiltinProvider,
-        api_key: impl Into<String>,
-    ) -> Result<(), String> {
-        self.handle
-            .registry_mut()
-            .register_builtin_provider(id, api_key)
-    }
-
-    /// Registers the local Ollama provider using its default OpenAI-compatible endpoint.
-    pub fn register_ollama(&mut self) {
-        self.handle.registry_mut().register_ollama();
-    }
-
-    /// Registers the local LM Studio provider using its default OpenAI-compatible endpoint.
-    pub fn register_lmstudio(&mut self) {
-        self.handle.registry_mut().register_lmstudio();
-    }
-
-    /// Registers any endpoint speaking the OpenAI `chat/completions` wire.
-    ///
-    /// `id` is the name this runtime will know the provider by. Almost every
-    /// OpenAI-compatible endpoint — DeepSeek, Groq, Together, Fireworks,
-    /// Mistral, xAI, vLLM, llama.cpp — serves this wire and not OpenAI's own
-    /// `v1/responses`.
-    ///
-    /// ```rust,no_run
-    /// # let mut runtime = mentra::Runtime::empty_builder().build().unwrap();
-    /// runtime.register_openai_compatible(
-    ///     "groq",
-    ///     "https://api.groq.com/openai/",
-    ///     std::env::var("GROQ_API_KEY").unwrap(),
-    /// );
-    /// ```
-    pub fn register_openai_compatible(
-        &mut self,
-        id: impl Into<crate::provider::ProviderId>,
-        base_url: impl AsRef<str>,
-        api_key: impl Into<String>,
-    ) {
-        self.handle.registry_mut().register_shared_provider(
-            crate::provider::openai_compatible::new(id, base_url, api_key),
-        );
-    }
-
-    /// Registers an OpenAI-compatible endpoint that wants no credentials, such
-    /// as a local vLLM or llama.cpp server.
-    pub fn register_openai_compatible_without_credentials(
-        &mut self,
-        id: impl Into<crate::provider::ProviderId>,
-        base_url: impl AsRef<str>,
-    ) {
-        self.handle.registry_mut().register_shared_provider(
-            crate::provider::openai_compatible::without_credentials(id, base_url),
-        );
-    }
-
     /// Registers a custom runtime provider implementation.
     ///
     /// This is the supported seam for injecting a scripted provider in tests or
@@ -1008,7 +949,7 @@ impl Runtime {
     /// }
     ///
     /// let mut runtime = Runtime::empty_builder()
-    ///     .with_provider(BuiltinProvider::Anthropic, "placeholder")
+    ///     .with_provider_instance(TestProvider)
     ///     .build()?;
     /// runtime.register_provider_instance(TestProvider);
     /// # Ok::<(), RuntimeError>(())

@@ -56,10 +56,10 @@ impl RuntimeBuilder {
     /// registered.
     ///
     /// ```rust,no_run
-    /// use mentra::{BuiltinProvider, McpSseServerConfig, Runtime};
-    /// # async fn demo() -> Result<(), Box<dyn std::error::Error>> {
+    /// use mentra::{Provider, McpSseServerConfig, Runtime};
+    /// # async fn demo(provider:impl Provider + 'static) -> Result<(), Box<dyn std::error::Error>> {
     /// let runtime = Runtime::builder()
-    ///     .with_provider(BuiltinProvider::Anthropic, "sk-...")
+    ///     .with_provider_instance(provider)
     ///     .with_mcp_sse_server(
     ///         McpSseServerConfig::new("observability", "https://mcp.example.com/sse")
     ///             .with_bearer_token("<token>"),
@@ -100,10 +100,10 @@ impl RuntimeBuilder {
     /// registered.
     ///
     /// ```rust,no_run
-    /// use mentra::{BuiltinProvider, McpStreamableHttpServerConfig, Runtime};
-    /// # async fn demo() -> Result<(), Box<dyn std::error::Error>> {
+    /// use mentra::{Provider, McpStreamableHttpServerConfig, Runtime};
+    /// # async fn demo(provider:impl Provider + 'static) -> Result<(), Box<dyn std::error::Error>> {
     /// let runtime = Runtime::builder()
-    ///     .with_provider(BuiltinProvider::Anthropic, "sk-...")
+    ///     .with_provider_instance(provider)
     ///     .with_mcp_streamable_http_server(
     ///         McpStreamableHttpServerConfig::new("observability", "https://mcp.example.com/mcp")
     ///             .with_bearer_token("<token>"),

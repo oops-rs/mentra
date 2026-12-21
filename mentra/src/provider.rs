@@ -57,6 +57,7 @@ pub use mentra_provider::provider_event_stream_from_response;
 pub use mentra_provider::{Provider, ProviderSession, ProviderSessionScope};
 
 pub use mentra_provider::ProviderRegistry;
+#[cfg(feature = "http-providers")]
 pub use mentra_provider::presets::{
     anthropic, gemini, lmstudio, ollama, openai, openai_compatible, openrouter,
 };

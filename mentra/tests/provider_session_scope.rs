@@ -12,7 +12,7 @@ use mentra::provider::{
 };
 use mentra::runtime::{ErrorCategory, VolatileRuntimeStore};
 use mentra::{
-    Agent, BuiltinProvider, ContentBlock, Message, ModelInfo, ProviderSessionScope, Role, Runtime,
+    Agent, ContentBlock, Message, ModelInfo, ProviderSessionScope, Role, Runtime,
     collect_response_from_stream, provider_event_stream_from_response,
 };
 
@@ -322,8 +322,10 @@ fn a_provider_cannot_change_identity_while_minting_a_scope() {
     ));
 }
 
+#[cfg(feature = "http-providers")]
 #[test]
 fn every_builtin_and_compatible_facade_mints_without_contacting_its_endpoint() {
+    use mentra::BuiltinProvider;
     for provider in [
         BuiltinProvider::Anthropic,
         BuiltinProvider::Gemini,
@@ -364,6 +366,7 @@ fn every_builtin_and_compatible_facade_mints_without_contacting_its_endpoint() {
     );
 }
 
+#[cfg(feature = "http-providers")]
 #[test]
 fn registered_provider_and_provider_core_scope_both_cross_the_facade() {
     let mut definition = mentra::provider_core::responses::openai_definition();

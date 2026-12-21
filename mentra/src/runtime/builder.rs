@@ -1,3 +1,5 @@
+#[cfg(feature = "http-providers")]
+mod providers;
 use std::{any::Any, path::Path, sync::Arc};
 
 use crate::{
@@ -10,6 +12,7 @@ use crate::{
     },
     tool::{ExecutableTool, FileToolProfile, ToolAuthorizer},
 };
+#[cfg(test)]
 use mentra_provider::BuiltinProvider;
 
 use super::Runtime;
@@ -83,84 +86,68 @@ impl RuntimeBuilder {
 
     /// Crate-internal twin of [`with_store`](Self::with_store) for a store
     /// handed over already type-erased.
-    pub(crate) fn with_shared_store(self, store: std::sync::Arc<dyn RuntimeStore>) -> Self {
-        Self {
-            handle: self.handle.rebind_store(store),
-            ..self
-        }
+    pub(crate) fn with_shared_store(mut self, store: std::sync::Arc<dyn RuntimeStore>) -> Self {
+        self.handle = self.handle.rebind_store(store);
+        self
     }
 
     /// Replaces the command executor used by builtin tools.
-    pub fn with_executor<E>(self, executor: E) -> Self
+    pub fn with_executor<E>(mut self, executor: E) -> Self
     where
         E: RuntimeExecutor + 'static,
     {
-        Self {
-            handle: self.handle.with_executor(Arc::new(executor)),
-            ..self
-        }
+        self.handle = self.handle.with_executor(Arc::new(executor));
+        self
     }
 
     /// Replaces the compaction engine used for transcript summarization.
-    pub fn with_compaction_engine<C>(self, engine: C) -> Self
+    pub fn with_compaction_engine<C>(mut self, engine: C) -> Self
     where
         C: CompactionEngine + 'static,
     {
-        Self {
-            handle: self.handle.with_compaction_engine(Arc::new(engine)),
-            ..self
-        }
+        self.handle = self.handle.with_compaction_engine(Arc::new(engine));
+        self
     }
 
     /// Sets the runtime policy used to authorize file and process access.
-    pub fn with_policy(self, policy: RuntimePolicy) -> Self {
-        Self {
-            handle: self.handle.with_policy(policy),
-            ..self
-        }
+    pub fn with_policy(mut self, policy: RuntimePolicy) -> Self {
+        self.handle = self.handle.with_policy(policy);
+        self
     }
 
     /// Installs a pre-tool authorization service for runtime tool calls.
-    pub fn with_tool_authorizer<A>(self, tool_authorizer: A) -> Self
+    pub fn with_tool_authorizer<A>(mut self, tool_authorizer: A) -> Self
     where
         A: ToolAuthorizer + 'static,
     {
-        Self {
-            handle: self.handle.with_tool_authorizer(Arc::new(tool_authorizer)),
-            ..self
-        }
+        self.handle = self.handle.with_tool_authorizer(Arc::new(tool_authorizer));
+        self
     }
 
     /// Sets the persisted runtime identifier used to group resumable agents.
-    pub fn with_runtime_identifier(self, runtime_identifier: impl Into<Arc<str>>) -> Self {
-        Self {
-            handle: self.handle.with_runtime_identifier(runtime_identifier),
-            ..self
-        }
+    pub fn with_runtime_identifier(mut self, runtime_identifier: impl Into<Arc<str>>) -> Self {
+        self.handle = self.handle.with_runtime_identifier(runtime_identifier);
+        self
     }
 
     /// Appends a single runtime hook, keeping any already registered.
-    pub fn with_hook<H>(self, hook: H) -> Self
+    pub fn with_hook<H>(mut self, hook: H) -> Self
     where
         H: RuntimeHook + 'static,
     {
         let hooks = self.handle.hooks().clone().with_hook(hook);
-        Self {
-            handle: self.handle.with_hooks(hooks),
-            ..self
-        }
+        self.handle = self.handle.with_hooks(hooks);
+        self
     }
 
     /// Appends a single pre-execution hook, keeping any already registered.
-    pub fn with_pre_hook<H>(self, hook: H) -> Self
+    pub fn with_pre_hook<H>(mut self, hook: H) -> Self
     where
         H: PreExecutionHook + 'static,
     {
         let pre_hooks = self.handle.pre_hooks().clone().with_hook(hook);
-        Self {
-            handle: self.handle.with_pre_hooks(pre_hooks),
-            ..self
-        }
+        self.handle = self.handle.with_pre_hooks(pre_hooks);
+        self
     }
 
     /// Appends a single post-execution hook, keeping any already registered.
@@ -168,19 +155,17 @@ impl RuntimeBuilder {
     /// Post-execution hooks run in reverse registration order, so a hook
     /// registered before another wraps it: first in on the way to the tool,
     /// last out on the way back.
-    pub fn with_post_hook<H>(self, hook: H) -> Self
+    pub fn with_post_hook<H>(mut self, hook: H) -> Self
     where
         H: crate::runtime::PostExecutionHook + 'static,
     {
         let post_hooks = self.handle.post_hooks().clone().with_hook(hook);
-        Self {
-            handle: self.handle.with_post_hooks(post_hooks),
-            ..self
-        }
+        self.handle = self.handle.with_post_hooks(post_hooks);
+        self
     }
 
     /// Appends one permanent participant to the ordered mixed hook chain.
-    pub fn with_execution_hook<H>(self, participant: H) -> Self
+    pub fn with_execution_hook<H>(mut self, participant: H) -> Self
     where
         H: ExecutionHookParticipant + 'static,
     {
@@ -189,33 +174,27 @@ impl RuntimeBuilder {
             .execution_hooks()
             .clone()
             .with_participant(participant);
-        Self {
-            handle: self.handle.with_execution_hooks(hooks),
-            ..self
-        }
+        self.handle = self.handle.with_execution_hooks(hooks);
+        self
     }
 
     /// Appends one permanent ordered batch to the mixed hook chain.
-    pub fn with_execution_hooks<I>(self, participants: I) -> Self
+    pub fn with_execution_hooks<I>(mut self, participants: I) -> Self
     where
         I: IntoIterator<Item = Arc<dyn ExecutionHookParticipant>>,
     {
         let hooks = self.handle.execution_hooks().clone().extend(participants);
-        Self {
-            handle: self.handle.with_execution_hooks(hooks),
-            ..self
-        }
+        self.handle = self.handle.with_execution_hooks(hooks);
+        self
     }
 
     /// Replaces hooks with the provided collection.
-    pub fn with_hooks<I>(self, hooks: I) -> Self
+    pub fn with_hooks<I>(mut self, hooks: I) -> Self
     where
         I: IntoIterator<Item = Arc<dyn RuntimeHook>>,
     {
-        Self {
-            handle: self.handle.with_hooks(RuntimeHooks::new().extend(hooks)),
-            ..self
-        }
+        self.handle = self.handle.with_hooks(RuntimeHooks::new().extend(hooks));
+        self
     }
 
     /// Registers a skills directory and enables the builtin `load_skill` tool.
@@ -227,30 +206,6 @@ impl RuntimeBuilder {
         self.handle
             .register_skill_roots(vec![SkillRoot::load(path)?]);
         Ok(self)
-    }
-
-    /// Registers a builtin provider when an API key is present.
-    pub fn with_optional_provider(
-        mut self,
-        id: BuiltinProvider,
-        api_key: Option<impl Into<String>>,
-    ) -> Self {
-        if let Some(api_key) = api_key {
-            let _ = self
-                .handle
-                .registry_mut()
-                .register_builtin_provider(id, api_key.into());
-        }
-        self
-    }
-
-    /// Registers a builtin provider from an API key.
-    pub fn with_provider(mut self, id: BuiltinProvider, api_key: impl Into<String>) -> Self {
-        let _ = self
-            .handle
-            .registry_mut()
-            .register_builtin_provider(id, api_key);
-        self
     }
 
     /// Chooses the transport this runtime's Responses-family requests stream
@@ -273,11 +228,11 @@ impl RuntimeBuilder {
     /// fallback would hand back a stream nobody asked for.
     ///
     /// ```rust,no_run
-    /// use mentra::{BuiltinProvider, Runtime};
+    /// use mentra::{Provider, Runtime};
     /// use mentra::provider::ResponsesTransport;
-    /// # fn demo() -> Result<(), Box<dyn std::error::Error>> {
+    /// # fn demo(provider:impl Provider + 'static) -> Result<(), Box<dyn std::error::Error>> {
     /// let runtime = Runtime::builder()
-    ///     .with_provider(BuiltinProvider::OpenAI, "sk-...")
+    ///     .with_provider_instance(provider)
     ///     .with_responses_transport(ResponsesTransport::WebSocket)
     ///     .build()?;
     /// # let _ = runtime;
@@ -307,11 +262,11 @@ impl RuntimeBuilder {
     /// `provider_request_options` still decides when a runtime states nothing.
     ///
     /// ```rust,no_run
-    /// use mentra::{BuiltinProvider, Runtime};
+    /// use mentra::{Provider, Runtime};
     /// use mentra::provider::ResponsesStateMode;
-    /// # fn demo() -> Result<(), Box<dyn std::error::Error>> {
+    /// # fn demo(provider:impl Provider + 'static) -> Result<(), Box<dyn std::error::Error>> {
     /// let runtime = Runtime::builder()
-    ///     .with_provider(BuiltinProvider::OpenAI, "sk-...")
+    ///     .with_provider_instance(provider)
     ///     .with_responses_state_mode(ResponsesStateMode::Hybrid)
     ///     .build()?;
     /// # let _ = runtime;
@@ -320,18 +275,6 @@ impl RuntimeBuilder {
     /// ```
     pub fn with_responses_state_mode(mut self, state_mode: ResponsesStateMode) -> Self {
         self.handle.request_defaults.state_mode = Some(state_mode);
-        self
-    }
-
-    /// Registers the local Ollama provider using its default OpenAI-compatible endpoint.
-    pub fn with_ollama(mut self) -> Self {
-        self.handle.registry_mut().register_ollama();
-        self
-    }
-
-    /// Registers the local LM Studio provider using its default OpenAI-compatible endpoint.
-    pub fn with_lmstudio(mut self) -> Self {
-        self.handle.registry_mut().register_lmstudio();
         self
     }
 
@@ -380,40 +323,6 @@ impl RuntimeBuilder {
         self.handle
             .registry_mut()
             .register_provider_instance(provider);
-        self
-    }
-
-    /// Registers an endpoint speaking the OpenAI `chat/completions` wire,
-    /// before the runtime exists.
-    ///
-    /// The builder-time counterpart to
-    /// [`Runtime::register_openai_compatible`](crate::Runtime::register_openai_compatible),
-    /// for a host that must settle its provider before it has a runtime to
-    /// register one on. `api_key` is `None` for an endpoint that wants no
-    /// credentials — a local vLLM or llama.cpp server — which is otherwise
-    /// awkward to express, since a static credential source has no way to say
-    /// "none".
-    ///
-    /// ```rust,no_run
-    /// # use mentra::Runtime;
-    /// let runtime = Runtime::empty_builder()
-    ///     .with_openai_compatible("deepseek", "https://api.deepseek.com/", Some("key".into()))
-    ///     .with_openai_compatible("local", "http://127.0.0.1:8000/", None)
-    ///     .build();
-    /// ```
-    pub fn with_openai_compatible(
-        mut self,
-        id: impl Into<crate::provider::ProviderId>,
-        base_url: impl AsRef<str>,
-        api_key: Option<String>,
-    ) -> Self {
-        let provider = match api_key {
-            Some(api_key) => crate::provider::openai_compatible::new(id, base_url, api_key),
-            None => crate::provider::openai_compatible::without_credentials(id, base_url),
-        };
-        self.handle
-            .registry_mut()
-            .register_shared_provider(provider);
         self
     }
 

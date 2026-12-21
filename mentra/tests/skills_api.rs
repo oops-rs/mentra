@@ -11,7 +11,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use mentra::{BuiltinProvider, Runtime, SkillInfo, SkillLoadError, skill_root_key};
+use mentra::{Runtime, SkillInfo, SkillLoadError, skill_root_key};
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -36,10 +36,29 @@ fn write_skill(root: &Path, dir: &str, name: &str, description: &str, body: &str
     .expect("write skill");
 }
 
+// Skills are local. These tests never need a vendor adapter.
+struct NoModelCalls;
+
+#[async_trait::async_trait]
+impl mentra::Provider for NoModelCalls {
+    fn descriptor(&self) -> mentra::ProviderDescriptor {
+        mentra::ProviderDescriptor::new("local")
+    }
+    async fn list_models(&self) -> Result<Vec<mentra::ModelInfo>, mentra::ProviderError> {
+        Ok(Vec::new())
+    }
+    async fn stream(
+        &self,
+        _: mentra::Request<'_>,
+    ) -> Result<mentra::ProviderEventStream, mentra::ProviderError> {
+        unreachable!("skill lookup cannot invoke a model")
+    }
+}
+
 fn runtime() -> Runtime {
     Runtime::builder()
         .with_store(mentra::runtime::VolatileRuntimeStore::new())
-        .with_provider(BuiltinProvider::OpenAI, "test-key")
+        .with_provider_instance(NoModelCalls)
         .build()
         .expect("runtime builds")
 }

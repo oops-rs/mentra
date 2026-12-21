@@ -69,6 +69,8 @@ name. See the [Decisions API guide](https://developers.openai.com/api/docs/guide
 for supported inputs, limits, and answer interpretation.
 
 ```rust,no_run
+# #[cfg(feature = "http-providers")]
+# mod example {
 use mentra::provider_core::decisions::{
     DecisionAnswer, DecisionQuestion, DecisionRequest, DecisionsClient,
     DEFAULT_DECISIONS_MODEL,
@@ -89,6 +91,8 @@ match &response.answers[0] {
 }
 # Ok(())
 # }
+# }
+# fn main() {}
 ```
 
 Callers choose thresholds and handle refusals and errors. Use
@@ -102,6 +106,8 @@ questions, structured state and criteria, inline image assets, and model
 discovery. It does not run inside the agent loop or count against run budgets.
 
 ```rust,no_run
+# #[cfg(feature = "http-providers")]
+# mod example {
 use std::collections::BTreeMap;
 use mentra::provider_core::typesafe::{
     SystemOneAnswer, SystemOneClient, SystemOneQuestion, SystemOneRequest,
@@ -121,6 +127,8 @@ if let SystemOneAnswer::Noul { noul } = &response.answers["damaged"] {
 }
 # Ok(())
 # }
+# }
+# fn main() {}
 ```
 
 Images and Box questions require `with_images_enabled()` and are experimental
@@ -144,6 +152,8 @@ The quickstart example accepts a prompt from CLI args or stdin. Set `MENTRA_MODE
 Use `Runtime::builder()` when you want Mentra's builtin runtime tools, or `Runtime::empty_builder()` when you want to opt into every tool explicitly.
 
 ```rust,no_run
+# #[cfg(feature = "http-providers")]
+# mod example {
 use mentra::{BuiltinProvider, Runtime};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -164,6 +174,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _ = runtime;
     Ok(())
 }
+# }
+# fn main() {}
 ```
 
 `with_ollama()` targets `http://127.0.0.1:11434/` and `with_lmstudio()` targets
@@ -210,6 +222,8 @@ Using a distinct provider ID lets you keep the builtin provider alongside your
 custom endpoint.
 
 ```rust,no_run
+# #[cfg(feature = "http-providers")]
+# mod example {
 use mentra::{ModelSelector, ProviderId, Runtime};
 
 # async fn demo() -> Result<(), Box<dyn std::error::Error>> {
@@ -234,11 +248,15 @@ let model = runtime
 # let _ = model;
 # Ok(())
 # }
+# }
+# fn main() {}
 ```
 
 Anthropic-compatible endpoints follow the same pattern:
 
 ```rust,no_run
+# #[cfg(feature = "http-providers")]
+# mod example {
 use mentra::{ProviderId, Runtime};
 
 # fn demo() -> Result<(), Box<dyn std::error::Error>> {
@@ -258,6 +276,8 @@ let runtime = Runtime::builder()
 # let _ = runtime;
 # Ok(())
 # }
+# }
+# fn main() {}
 ```
 
 If your compatible endpoint needs different auth or extra headers, mutate the
@@ -280,6 +300,8 @@ Persistent teammates are hosted as async actors on a shared Tokio runtime. Live 
 Use `Runtime::resolve_model(...)` when you want provider-aware model selection without reimplementing discovery or `ModelInfo` construction in application code.
 
 ```rust,no_run
+# #[cfg(feature = "http-providers")]
+# mod example {
 use mentra::{BuiltinProvider, ModelSelector, Runtime};
 
 # async fn demo() -> Result<(), Box<dyn std::error::Error>> {
@@ -298,6 +320,8 @@ let model = runtime
 let _ = model;
 # Ok(())
 # }
+# }
+# fn main() {}
 ```
 
 ## Coding Agent Setup
@@ -317,6 +341,8 @@ options, see the workspace
 [`Responses Coding Agent Guide`](../docs/responses-coding-agent.md).
 
 ```rust,no_run
+# #[cfg(feature = "http-providers")]
+# mod example {
 use async_trait::async_trait;
 use mentra::{BuiltinProvider, Runtime, RuntimePolicy};
 use mentra::tool::{
@@ -346,6 +372,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _ = runtime;
     Ok(())
 }
+# }
+# fn main() {}
 ```
 
 ## Runtime Policy Defaults
@@ -503,6 +531,8 @@ impl ToolAuthorizer for DenyDeletes {
 Registering a skills directory also makes the builtin `load_skill` tool available:
 
 ```rust,no_run
+# #[cfg(feature = "http-providers")]
+# mod example {
 use mentra::{BuiltinProvider, Runtime};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -514,6 +544,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _ = runtime;
     Ok(())
 }
+# }
+# fn main() {}
 ```
 
 Skills are registered for every agent on the runtime. `AgentConfig::skill_profile`
@@ -546,6 +578,8 @@ in one persisted write.
 If your tools need access to typed host-side state, register it on the runtime and retrieve it from `ToolContext` or `ParallelToolContext`:
 
 ```rust,no_run
+# #[cfg(feature = "http-providers")]
+# mod example {
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -593,6 +627,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _ = runtime;
     Ok(())
 }
+# }
+# fn main() {}
 ```
 
 ## Custom Tools
@@ -888,7 +924,7 @@ register.
 **stdio** spawns the server as a child process:
 
 ```rust,no_run
-# #[cfg(feature = "mcp-client")]
+# #[cfg(all(feature = "mcp-client",feature = "http-providers"))]
 # mod example {
 use mentra::{BuiltinProvider, McpServerConfig, Runtime};
 
@@ -918,7 +954,7 @@ let runtime = Runtime::builder()
 transport current MCP servers ship:
 
 ```rust,no_run
-# #[cfg(feature = "mcp-client")]
+# #[cfg(all(feature = "mcp-client",feature = "http-providers"))]
 # mod example {
 use mentra::{BuiltinProvider, McpStreamableHttpServerConfig, Runtime};
 
@@ -960,7 +996,7 @@ message; a `5xx` is not, because a server can fail after running the tool.
 **Legacy HTTP+SSE** reaches a hosted server that predates Streamable HTTP:
 
 ```rust,no_run
-# #[cfg(feature = "mcp-client")]
+# #[cfg(all(feature = "mcp-client",feature = "http-providers"))]
 # mod example {
 use mentra::{BuiltinProvider, McpSseServerConfig, Runtime};
 
@@ -1098,6 +1134,8 @@ tool from another audience. Register tools once on the runtime, then use
 modes.
 
 ```rust,no_run
+# #[cfg(feature = "http-providers")]
+# mod example {
 use mentra::{BuiltinProvider, ModelSelector, Runtime};
 use mentra::agent::{AgentConfig, ToolProfile};
 
@@ -1132,6 +1170,8 @@ let _queue_agent = runtime.spawn_with_config("Queue Agent", model.clone(), queue
 let _direct_agent = runtime.spawn_with_config("Direct Agent", model, direct_mode)?;
 # Ok(())
 # }
+# }
+# fn main() {}
 ```
 
 This is the recommended pattern when one application needs multiple tool surfaces such as a queue-backed agent with delegation enabled and a direct mode that keeps the same runtime but hides long-running or task-oriented tools.
