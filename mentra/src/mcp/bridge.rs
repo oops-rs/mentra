@@ -175,20 +175,16 @@ pub enum McpServerNameError {
 /// [`parse_mcp_tool_name`] ambiguous is rejected at connect time rather than
 /// silently misattributing tool calls between servers.
 pub fn validate_mcp_server_name(server_name: &str) -> Result<(), McpServerNameError> {
-    if server_name.is_empty() {
-        return Err(McpServerNameError::Empty);
-    }
-    if server_name.contains("__") {
-        return Err(McpServerNameError::ContainsDoubleUnderscore(
-            server_name.to_string(),
-        ));
-    }
-    if server_name.ends_with('_') {
-        return Err(McpServerNameError::EndsWithUnderscore(
-            server_name.to_string(),
-        ));
-    }
-    Ok(())
+    use crate::remote::{NameError, validate_name};
+    validate_name(server_name).map_err(|error| match error {
+        NameError::Empty => McpServerNameError::Empty,
+        NameError::ContainsDoubleUnderscore => {
+            McpServerNameError::ContainsDoubleUnderscore(server_name.to_owned())
+        }
+        NameError::EndsWithUnderscore => {
+            McpServerNameError::EndsWithUnderscore(server_name.to_owned())
+        }
+    })
 }
 
 /// A Mentra tool backed by an MCP server tool.

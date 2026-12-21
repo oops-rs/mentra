@@ -2,7 +2,6 @@ use std::{any::Any, path::Path, sync::Arc};
 
 use crate::{
     compaction::CompactionEngine,
-    mcp::{McpManager, McpServerConfig, McpSseServerConfig, McpStreamableHttpServerConfig},
     provider::{Provider, ResponsesStateMode, ResponsesTransport},
     runtime::{
         ExecutionHookParticipant, RuntimeExecutor, RuntimeHandle, RuntimeHook, RuntimeHooks,
@@ -13,34 +12,18 @@ use crate::{
 };
 use mentra_provider::BuiltinProvider;
 
+use super::Runtime;
 use super::skill::SkillRoot;
-use super::{McpServerSummary, Runtime};
 
-/// An MCP server to connect to during build, and how to reach it.
-///
-/// This is internal so that the two public registration methods keep taking
-/// their own configuration types: [`McpServerConfig`] stays the stdio
-/// configuration and callers never gain a transport field to fill in.
-enum McpRegistration {
-    Stdio(Box<McpServerConfig>),
-    Sse(Box<McpSseServerConfig>),
-    StreamableHttp(Box<McpStreamableHttpServerConfig>),
-}
-
-impl McpRegistration {
-    /// The configured server name, used for diagnostics.
-    fn name(&self) -> &str {
-        match self {
-            Self::Stdio(config) => &config.name,
-            Self::Sse(config) => &config.name,
-            Self::StreamableHttp(config) => &config.name,
-        }
-    }
-}
+#[cfg(feature = "mcp-client")]
+mod mcp;
+#[cfg(feature = "mcp-client")]
+use mcp::McpRegistration;
 
 /// Builder for constructing a [`Runtime`] with providers, tools, and policies.
 pub struct RuntimeBuilder {
     handle: RuntimeHandle,
+    #[cfg(feature = "mcp-client")]
     mcp_configs: Vec<McpRegistration>,
 }
 
@@ -49,6 +32,7 @@ impl RuntimeBuilder {
     pub fn new(runtime_intrinsics_enabled: bool) -> Self {
         Self {
             handle: RuntimeHandle::new(runtime_intrinsics_enabled),
+            #[cfg(feature = "mcp-client")]
             mcp_configs: Vec::new(),
         }
     }
@@ -245,111 +229,6 @@ impl RuntimeBuilder {
         Ok(self)
     }
 
-    /// Registers an MCP server, reached over stdio, to connect to during build.
-    pub fn with_mcp_server(mut self, config: McpServerConfig) -> Self {
-        self.mcp_configs
-            .push(McpRegistration::Stdio(Box::new(config)));
-        self
-    }
-
-    /// Registers multiple stdio MCP servers to connect to during build.
-    pub fn with_mcp_servers(mut self, configs: impl IntoIterator<Item = McpServerConfig>) -> Self {
-        self.mcp_configs.extend(
-            configs
-                .into_iter()
-                .map(|config| McpRegistration::Stdio(Box::new(config))),
-        );
-        self
-    }
-
-    /// Registers an MCP server reached over the legacy HTTP+SSE transport.
-    ///
-    /// Every tool the server advertises is bridged into the runtime under a
-    /// namespaced name. Use [`McpSseClient`](crate::mcp::McpSseClient) directly
-    /// when a host needs to apply its own allowlist before anything is
-    /// registered.
-    ///
-    /// ```rust,no_run
-    /// use mentra::{BuiltinProvider, McpSseServerConfig, Runtime};
-    /// # async fn demo() -> Result<(), Box<dyn std::error::Error>> {
-    /// let runtime = Runtime::builder()
-    ///     .with_provider(BuiltinProvider::Anthropic, "sk-...")
-    ///     .with_mcp_sse_server(
-    ///         McpSseServerConfig::new("observability", "https://mcp.example.com/sse")
-    ///             .with_bearer_token("<token>"),
-    ///     )
-    ///     .build_async()
-    ///     .await?;
-    /// # let _ = runtime;
-    /// # Ok(())
-    /// # }
-    /// ```
-    pub fn with_mcp_sse_server(mut self, config: McpSseServerConfig) -> Self {
-        self.mcp_configs
-            .push(McpRegistration::Sse(Box::new(config)));
-        self
-    }
-
-    /// Registers multiple HTTP+SSE MCP servers to connect to during build.
-    pub fn with_mcp_sse_servers(
-        mut self,
-        configs: impl IntoIterator<Item = McpSseServerConfig>,
-    ) -> Self {
-        self.mcp_configs.extend(
-            configs
-                .into_iter()
-                .map(|config| McpRegistration::Sse(Box::new(config))),
-        );
-        self
-    }
-
-    /// Registers an MCP server reached over the Streamable HTTP transport.
-    ///
-    /// This is the transport current MCP servers ship, and the one to reach for
-    /// unless a server is known to serve only the legacy `/sse` path. Every tool
-    /// the server advertises is bridged into the runtime under a namespaced
-    /// name; use
-    /// [`McpStreamableHttpClient`](crate::mcp::McpStreamableHttpClient) directly
-    /// when a host needs to apply its own allowlist before anything is
-    /// registered.
-    ///
-    /// ```rust,no_run
-    /// use mentra::{BuiltinProvider, McpStreamableHttpServerConfig, Runtime};
-    /// # async fn demo() -> Result<(), Box<dyn std::error::Error>> {
-    /// let runtime = Runtime::builder()
-    ///     .with_provider(BuiltinProvider::Anthropic, "sk-...")
-    ///     .with_mcp_streamable_http_server(
-    ///         McpStreamableHttpServerConfig::new("observability", "https://mcp.example.com/mcp")
-    ///             .with_bearer_token("<token>"),
-    ///     )
-    ///     .build_async()
-    ///     .await?;
-    /// # let _ = runtime;
-    /// # Ok(())
-    /// # }
-    /// ```
-    pub fn with_mcp_streamable_http_server(
-        mut self,
-        config: McpStreamableHttpServerConfig,
-    ) -> Self {
-        self.mcp_configs
-            .push(McpRegistration::StreamableHttp(Box::new(config)));
-        self
-    }
-
-    /// Registers multiple Streamable HTTP MCP servers to connect to during build.
-    pub fn with_mcp_streamable_http_servers(
-        mut self,
-        configs: impl IntoIterator<Item = McpStreamableHttpServerConfig>,
-    ) -> Self {
-        self.mcp_configs.extend(
-            configs
-                .into_iter()
-                .map(|config| McpRegistration::StreamableHttp(Box::new(config))),
-        );
-        self
-    }
-
     /// Registers a builtin provider when an API key is present.
     pub fn with_optional_provider(
         mut self,
@@ -538,74 +417,16 @@ impl RuntimeBuilder {
         self
     }
 
-    /// Builds the runtime, connects to MCP servers, and validates providers.
-    ///
-    /// This is an async method because MCP server connections require spawning
-    /// processes and performing the initialize handshake.
+    /// Validate local configuration before connecting optional MCP clients.
     pub async fn build_async(self) -> Result<Runtime, RuntimeError> {
-        if self.handle.registry().is_empty() {
-            return Err(RuntimeError::ProviderNotFound(None));
+        #[cfg(feature = "mcp-client")]
+        {
+            self.build_with_mcp().await
         }
-
-        // Connect to MCP servers and register their tools.
-        let mut outcomes = Vec::new();
-        if !self.mcp_configs.is_empty() {
-            let mut manager = McpManager::new();
-            for config in &self.mcp_configs {
-                let connected = match config {
-                    McpRegistration::Stdio(config) => manager
-                        .connect(config)
-                        .await
-                        .map_err(|error| error.to_string()),
-                    McpRegistration::Sse(config) => manager
-                        .connect_sse(config)
-                        .await
-                        .map_err(|error| error.to_string()),
-                    McpRegistration::StreamableHttp(config) => manager
-                        .connect_streamable_http(config)
-                        .await
-                        .map_err(|error| error.to_string()),
-                };
-
-                match connected {
-                    Ok(bridged_tools) => {
-                        let tools = bridged_tools.len();
-                        for tool in bridged_tools {
-                            self.handle.register_tool(tool);
-                        }
-                        outcomes.push(McpServerSummary {
-                            name: config.name().to_string(),
-                            tools,
-                            error: None,
-                        });
-                    }
-                    Err(error) => {
-                        // Degraded mode: one unreachable server must not sink a
-                        // session. Recorded rather than only printed, so a host
-                        // can say which servers are live instead of a user
-                        // wondering why a tool is missing.
-                        eprintln!(
-                            "Warning: MCP server '{}' failed to connect: {error}",
-                            config.name()
-                        );
-                        outcomes.push(McpServerSummary {
-                            name: config.name().to_string(),
-                            tools: 0,
-                            error: Some(error),
-                        });
-                    }
-                }
-            }
-            // Store the manager in the app context for later use.
-            self.handle
-                .register_app_context(Arc::new(tokio::sync::Mutex::new(manager)));
+        #[cfg(not(feature = "mcp-client"))]
+        {
+            self.build()
         }
-
-        self.handle.persistence.store.initialize()?;
-        Ok(Runtime {
-            handle: self.handle,
-            mcp_servers: outcomes,
-        })
     }
 
     /// Builds the runtime synchronously.
@@ -619,6 +440,7 @@ impl RuntimeBuilder {
             return Err(RuntimeError::ProviderNotFound(None));
         }
 
+        #[cfg(feature = "mcp-client")]
         if !self.mcp_configs.is_empty() {
             let names: Vec<&str> = self.mcp_configs.iter().map(McpRegistration::name).collect();
             return Err(RuntimeError::OperationDenied(format!(
@@ -631,6 +453,7 @@ impl RuntimeBuilder {
         self.handle.persistence.store.initialize()?;
         Ok(Runtime {
             handle: self.handle,
+            #[cfg(feature = "mcp-client")]
             mcp_servers: Vec::new(),
         })
     }
@@ -805,11 +628,12 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "mcp-client")]
     #[test]
     fn build_refuses_to_discard_registered_mcp_servers() {
         let error = RuntimeBuilder::new(false)
             .with_provider_instance(StubProvider)
-            .with_mcp_server(McpServerConfig {
+            .with_mcp_server(crate::mcp::McpServerConfig {
                 name: "github".to_string(),
                 command: "npx".to_string(),
                 args: Vec::new(),
@@ -829,6 +653,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "mcp-client")]
     #[tokio::test]
     async fn a_runtime_with_no_mcp_servers_reports_none() {
         let runtime = RuntimeBuilder::new(false)

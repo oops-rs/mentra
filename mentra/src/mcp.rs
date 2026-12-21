@@ -45,14 +45,12 @@ pub mod bridge;
 pub mod client;
 pub mod manager;
 pub mod protocol;
-pub mod secret;
+pub use crate::remote::secret;
 pub mod sse;
 pub mod streamable_http;
 
 #[cfg(test)]
 mod registration_tests;
-#[cfg(test)]
-pub(crate) mod testing;
 #[cfg(test)]
 mod tests;
 

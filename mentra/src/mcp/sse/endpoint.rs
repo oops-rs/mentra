@@ -13,7 +13,7 @@
 //!
 //! `resolve_endpoint` is specific to that legacy handshake, but the checks on
 //! the *operator-configured* URL — `validate_configured_url` and
-//! `is_loopback` — apply to any HTTP MCP transport, so the Streamable HTTP
+//! the shared loopback check — apply to any HTTP MCP transport, so the Streamable HTTP
 //! client shares them rather than restating them. All three are crate-internal,
 //! so they are named here rather than linked.
 
@@ -92,20 +92,6 @@ pub(crate) fn resolve_endpoint(stream_url: &Url, raw: &str) -> Result<Url, Endpo
     check_same_origin(stream_url, &endpoint)?;
 
     Ok(endpoint)
-}
-
-/// Reports whether a URL addresses the loopback interface.
-///
-/// Both HTTP transports use this for the same decision: a credential sent over
-/// plaintext `http://` never leaves the machine when the host is loopback, so
-/// that case is allowed where a remote plaintext host is refused.
-pub(crate) fn is_loopback(url: &Url) -> bool {
-    match url.host() {
-        Some(url::Host::Domain(host)) => host.eq_ignore_ascii_case("localhost"),
-        Some(url::Host::Ipv4(address)) => address.is_loopback(),
-        Some(url::Host::Ipv6(address)) => address.is_loopback(),
-        None => false,
-    }
 }
 
 /// Rejects any scheme outside the allowlist.

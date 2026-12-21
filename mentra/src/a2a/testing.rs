@@ -21,7 +21,7 @@ use a2a_lf::{ERROR_INFO_TYPE, PROTOCOL_DOMAIN, error_code, error_reason};
 use serde_json::{Value, json};
 
 use crate::a2a::A2aBinding;
-use crate::mcp::testing::{CapturedRequest, read_request};
+use crate::remote::testing::{CapturedRequest, read_request};
 
 /// The prefix every HTTP+JSON path is served under.
 const REST_PREFIX: &str = "/rest";

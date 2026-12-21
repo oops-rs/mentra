@@ -6,10 +6,11 @@ mod tests;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use crate::remote::is_loopback;
 use serde::Deserialize;
 use url::Url;
 
-use super::endpoint::{EndpointError, is_loopback, validate_configured_url};
+use super::endpoint::{EndpointError, validate_configured_url};
 // Re-exported so `mcp::sse::config::SecretString` keeps resolving now that the
 // type is shared with the Streamable HTTP transport.
 pub use crate::mcp::secret::SecretString;

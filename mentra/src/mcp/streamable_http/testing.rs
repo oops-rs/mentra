@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::mcp::testing::{CapturedRequest, read_request};
+use crate::remote::testing::{CapturedRequest, read_request};
 
 /// How the fixture delivers a JSON-RPC reply.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

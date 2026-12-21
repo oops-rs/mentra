@@ -1619,7 +1619,7 @@ fn stream_opens(server: &SseTestServer) -> usize {
         .count()
 }
 
-fn posted_tool_calls(server: &SseTestServer) -> Vec<crate::mcp::testing::CapturedRequest> {
+fn posted_tool_calls(server: &SseTestServer) -> Vec<crate::remote::testing::CapturedRequest> {
     server
         .posts()
         .into_iter()

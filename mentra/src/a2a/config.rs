@@ -10,8 +10,8 @@ use serde::Deserialize;
 use url::Url;
 
 use super::name::{A2aAgentNameError, validate_a2a_agent_name};
-use crate::mcp::SecretString;
-use crate::mcp::sse::endpoint::is_loopback;
+use crate::SecretString;
+use crate::remote::is_loopback;
 
 /// The path an agent publishes its card at, relative to its origin
 /// (A2A §8.2, after RFC 8615).

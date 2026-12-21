@@ -1,6 +1,10 @@
 #![doc = include_str!("../README.md")]
 
 mod default_paths;
+#[cfg(any(feature = "mcp-client", feature = "a2a"))]
+mod remote;
+#[cfg(any(feature = "mcp-client", feature = "a2a"))]
+pub use remote::secret::SecretString;
 
 pub use mentra_provider as provider_core;
 
@@ -18,6 +22,7 @@ pub mod background;
 pub mod compaction;
 pub mod frontmatter;
 /// Model Context Protocol (MCP) client and tool bridge.
+#[cfg(feature = "mcp-client")]
 pub mod mcp;
 /// Media types for files crossing a boundary: sniffed, named, and viewable.
 pub mod media;
@@ -64,6 +69,7 @@ pub use background::{BackgroundNotification, BackgroundTaskStatus, BackgroundTas
 pub use compaction::{
     CompactionBounds, CompactionEngine, CompactionMode, StandardCompactionEngine,
 };
+#[cfg(feature = "mcp-client")]
 pub use mcp::{
     McpClientError, McpManager, McpServerConfig, McpServerStatus, McpServerSummary, McpSseClient,
     McpSseConfigError, McpSseError, McpSseLimits, McpSseServerConfig, McpStreamableHttpClient,

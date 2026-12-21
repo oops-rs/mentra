@@ -17,6 +17,7 @@
 mod bounded;
 mod capture;
 
-pub(crate) use bounded::{BoundedChild, baseline_environment};
+#[cfg(feature = "mcp-client")]
+pub(crate) use bounded::{BoundedChild, interactive::baseline_environment};
 pub use bounded::{BoundedCommand, Completion};
 pub use capture::CapturedStream;

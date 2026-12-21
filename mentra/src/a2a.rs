@@ -77,6 +77,7 @@ pub mod tool;
 #[cfg(test)]
 pub(crate) mod testing;
 
+pub use crate::SecretString;
 /// The A2A v1.0 wire types: the official `a2a-lf` crate, re-exported.
 ///
 /// [`A2aClient`] takes and returns these directly, so a caller building a

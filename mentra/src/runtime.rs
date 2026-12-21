@@ -77,9 +77,11 @@ pub use volatile_store::VolatileRuntimeStore;
 /// - collaboration: persistent teams and background task coordination
 pub struct Runtime {
     handle: RuntimeHandle,
+    #[cfg(feature = "mcp-client")]
     pub(crate) mcp_servers: Vec<McpServerSummary>,
 }
 
+#[cfg(feature = "mcp-client")]
 /// How one configured MCP server fared during
 /// [`build_async`](RuntimeBuilder::build_async).
 ///
@@ -96,6 +98,7 @@ pub struct McpServerSummary {
     pub error: Option<String>,
 }
 
+#[cfg(feature = "mcp-client")]
 impl McpServerSummary {
     pub fn connected(&self) -> bool {
         self.error.is_none()
@@ -647,6 +650,7 @@ impl Runtime {
         self.handle.skills()
     }
 
+    #[cfg(feature = "mcp-client")]
     /// How each configured MCP server fared while the runtime was built.
     ///
     /// Empty when none were configured, or when the runtime came from

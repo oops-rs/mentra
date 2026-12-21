@@ -1,4 +1,4 @@
-//! HTTP request reading shared by the MCP transport fixtures.
+//! HTTP request reading shared by the MCP and A2A transport fixtures.
 //!
 //! Both HTTP transports are tested against a raw [`TcpListener`] fixture rather
 //! than a mock, and both need the same thing from the socket: read one complete
@@ -32,6 +32,7 @@ impl CapturedRequest {
     }
 
     /// Returns the JSON-RPC id of the captured body, if it has one.
+    #[cfg(feature = "mcp-client")]
     pub(crate) fn rpc_id(&self) -> Option<u64> {
         serde_json::from_str::<serde_json::Value>(&self.body)
             .ok()?
@@ -40,6 +41,7 @@ impl CapturedRequest {
     }
 
     /// Returns the `params.cursor` of the captured body, if it has one.
+    #[cfg(feature = "mcp-client")]
     pub(crate) fn rpc_cursor(&self) -> Option<String> {
         serde_json::from_str::<serde_json::Value>(&self.body)
             .ok()?

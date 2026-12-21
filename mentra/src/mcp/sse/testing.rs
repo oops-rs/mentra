@@ -25,7 +25,7 @@ use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
 
-use crate::mcp::testing::{CapturedRequest, read_request};
+use crate::remote::testing::{CapturedRequest, read_request};
 
 /// How a fixture answers one JSON-RPC `POST`.
 #[derive(Debug, Clone)]

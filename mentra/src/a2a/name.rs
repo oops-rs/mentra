@@ -28,7 +28,7 @@ pub fn parse_a2a_tool_name(name: &str) -> Option<&str> {
 /// Errors rejecting a remote agent's configured name.
 ///
 /// The rules are exactly the ones an MCP server name gets
-/// ([`validate_mcp_server_name`](crate::mcp::validate_mcp_server_name)), so a
+/// (`validate_mcp_server_name`), so a
 /// host that reads both kinds of configuration applies one rule to both. A
 /// bridged A2A tool is a single `a2a__{agent}` today, so no separator inside
 /// the name can be misparsed yet; the rule is kept identical so that a
@@ -55,25 +55,22 @@ pub enum A2aAgentNameError {
 
 /// Validates a remote agent's configured name before it names a tool.
 pub fn validate_a2a_agent_name(agent_name: &str) -> Result<(), A2aAgentNameError> {
-    if agent_name.is_empty() {
-        return Err(A2aAgentNameError::Empty);
-    }
-    if agent_name.contains("__") {
-        return Err(A2aAgentNameError::ContainsDoubleUnderscore(
-            agent_name.to_string(),
-        ));
-    }
-    if agent_name.ends_with('_') {
-        return Err(A2aAgentNameError::EndsWithUnderscore(
-            agent_name.to_string(),
-        ));
-    }
-    Ok(())
+    use crate::remote::{NameError, validate_name};
+    validate_name(agent_name).map_err(|error| match error {
+        NameError::Empty => A2aAgentNameError::Empty,
+        NameError::ContainsDoubleUnderscore => {
+            A2aAgentNameError::ContainsDoubleUnderscore(agent_name.to_owned())
+        }
+        NameError::EndsWithUnderscore => {
+            A2aAgentNameError::EndsWithUnderscore(agent_name.to_owned())
+        }
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "mcp-client")]
     use crate::mcp::validate_mcp_server_name;
 
     #[test]
@@ -87,6 +84,7 @@ mod tests {
 
     #[test]
     fn names_follow_the_mcp_server_name_rules_exactly() {
+        #[cfg(feature = "mcp-client")]
         for name in ["", "evil__foo", "evil_", "nous", "a-b", "a_b", "_lead"] {
             assert_eq!(
                 validate_a2a_agent_name(name).is_ok(),

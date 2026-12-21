@@ -2,7 +2,7 @@ use super::*;
 use crate::mcp::streamable_http::testing::{
     ExpiredSession, ReplyMode, ServerBehavior, StreamableHttpFixture,
 };
-use crate::mcp::testing::CapturedRequest;
+use crate::remote::testing::CapturedRequest;
 
 /// Connects to a fixture, failing the test with the transport's own error.
 async fn connect(fixture: &StreamableHttpFixture) -> McpStreamableHttpClient {

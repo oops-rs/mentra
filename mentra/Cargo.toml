@@ -19,7 +19,8 @@ categories = ["asynchronous", "development-tools"]
 # left to mentra-provider's own default (which is why the dependency below sets
 # `default-features = false`) so a host that only ever streams over HTTP+SSE can
 # turn it off here and drop tokio-tungstenite from its tree.
-default = ["responses-websocket", "store-sqlite", "responses-zstd"]
+default = ["responses-websocket", "store-sqlite", "responses-zstd", "mcp-client"]
+mcp-client = ["dep:reqwest", "dep:url", "dep:futures-util"]
 responses-zstd = ["mentra-provider/responses-zstd"]
 responses-websocket = ["mentra-provider/responses-websocket"]
 # Default-on for the same reason as the websocket transport: every caller who
@@ -28,7 +29,7 @@ responses-websocket = ["mentra-provider/responses-websocket"]
 # drops rusqlite (and its bundled SQLite) from the tree; the builder's
 # default persistent store is then the file-backed one.
 store-sqlite = ["dep:rusqlite", "dep:windows-sys"]
-openai-oauth = ["dep:base64", "dep:jiff", "dep:ring"]
+openai-oauth = ["dep:base64", "dep:jiff", "dep:ring", "dep:reqwest", "dep:url"]
 # Default-off: the A2A (Agent2Agent protocol v1.0) client and its tool bridge,
 # `mentra::a2a`. Off by default because no caller who linked mentra before it
 # existed reaches a remote agent, and it brings the `a2a-lf` wire types (and
@@ -36,7 +37,7 @@ openai-oauth = ["dep:base64", "dep:jiff", "dep:ring"]
 # official client crate pulls tonic, prost and reqwest 0.13 beside the 0.12
 # linked here, so the JSON-RPC and HTTP+JSON bindings, and their event
 # streams, are spoken over the `reqwest` above.
-a2a = ["dep:a2a_lf"]
+a2a = ["dep:a2a_lf", "dep:reqwest", "dep:url", "dep:futures-util"]
 test-utils = []
 
 [dependencies]
@@ -47,16 +48,16 @@ mentra-provider = { version = "0.11.1", path = "../mentra-provider", default-fea
 tokio = { version = "1.53.3", features = [
     "fs", "io-util", "macros", "net", "process", "rt-multi-thread", "sync", "time",
 ] }
-reqwest = { version = "0.12.23", default-features = false, features = [
+reqwest = { optional = true, version = "0.12.23", default-features = false, features = [
     "json",
     "rustls-tls",
     "stream",
 ] }
-url = "2.5"
+url = { version = "2.5", optional = true }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.149"
 async-trait = "0.1.89"
-futures-util = { version = "0.3.31", default-features = false, features = ["std"] }
+futures-util = { optional = true, version = "0.3.31", default-features = false, features = ["std"] }
 base64 = { version = "0.22.1", optional = true }
 directories = "6.0.0"
 # The stores use prepare() on short-lived connections. Only prepare_cached()
@@ -102,3 +103,11 @@ windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Syste
 name = "long_session"
 harness = false
 required-features = ["test-utils", "store-sqlite"]
+
+[[test]]
+name = "mcp_sse_smoke"
+required-features = ["mcp-client"]
+
+[[test]]
+name = "mcp_streamable_http_smoke"
+required-features = ["mcp-client"]

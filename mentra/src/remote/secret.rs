@@ -1,9 +1,4 @@
-//! A credential wrapper shared by the HTTP MCP transports.
-//!
-//! Both HTTP transports authenticate with operator-configured headers, so the
-//! redaction rule lives here rather than in either transport's configuration
-//! module: a type that cannot print itself is inherited by every struct that
-//! derives `Debug`, with no rule for a contributor to remember.
+//! Redacted credentials shared by the MCP and A2A clients.
 
 #[cfg(test)]
 mod tests;

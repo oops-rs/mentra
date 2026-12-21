@@ -11,6 +11,7 @@ use std::{
 use async_trait::async_trait;
 use mentra::runtime::{ProviderRetry, RunOptions};
 
+use mentra::provider::StatusCode;
 #[cfg(not(feature = "store-sqlite"))]
 use mentra::runtime::FileRuntimeStore as PersistentStore;
 /// The persistent store this build defaults to, so these scenarios run in
@@ -26,7 +27,6 @@ use mentra::{
         ProviderError, ProviderEvent, ProviderEventStream, ProviderId, Request,
     },
 };
-use reqwest::StatusCode;
 use tokio::sync::{Mutex, broadcast, mpsc};
 
 static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(1);

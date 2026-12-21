@@ -6,11 +6,12 @@ mod tests;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use crate::remote::is_loopback;
 use serde::Deserialize;
 use url::Url;
 
 use crate::mcp::secret::SecretString;
-use crate::mcp::sse::endpoint::{EndpointError, is_loopback, validate_configured_url};
+use crate::mcp::sse::endpoint::{EndpointError, validate_configured_url};
 
 /// Default timeout for establishing the TCP and TLS connection.
 pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);

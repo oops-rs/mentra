@@ -888,6 +888,8 @@ register.
 **stdio** spawns the server as a child process:
 
 ```rust,no_run
+# #[cfg(feature = "mcp-client")]
+# mod example {
 use mentra::{BuiltinProvider, McpServerConfig, Runtime};
 
 # async fn demo() -> Result<(), Box<dyn std::error::Error>> {
@@ -909,12 +911,15 @@ let runtime = Runtime::builder()
 # let _ = runtime;
 # Ok(())
 # }
+# }
 ```
 
 **Streamable HTTP** reaches a hosted server over the network, and is the
 transport current MCP servers ship:
 
 ```rust,no_run
+# #[cfg(feature = "mcp-client")]
+# mod example {
 use mentra::{BuiltinProvider, McpStreamableHttpServerConfig, Runtime};
 
 # async fn demo() -> Result<(), Box<dyn std::error::Error>> {
@@ -928,6 +933,7 @@ let runtime = Runtime::builder()
     .await?;
 # let _ = runtime;
 # Ok(())
+# }
 # }
 ```
 
@@ -954,6 +960,8 @@ message; a `5xx` is not, because a server can fail after running the tool.
 **Legacy HTTP+SSE** reaches a hosted server that predates Streamable HTTP:
 
 ```rust,no_run
+# #[cfg(feature = "mcp-client")]
+# mod example {
 use mentra::{BuiltinProvider, McpSseServerConfig, Runtime};
 
 # async fn demo() -> Result<(), Box<dyn std::error::Error>> {
@@ -967,6 +975,7 @@ let runtime = Runtime::builder()
     .await?;
 # let _ = runtime;
 # Ok(())
+# }
 # }
 ```
 
@@ -1019,6 +1028,8 @@ Hosts that need their own allowlist, redaction, or evidence policy can drive
 `McpSseClient` without registering anything:
 
 ```rust,no_run
+# #[cfg(feature = "mcp-client")]
+# mod example {
 use mentra::{McpSseClient, McpSseServerConfig};
 
 # async fn demo() -> Result<(), Box<dyn std::error::Error>> {
@@ -1037,6 +1048,7 @@ println!("{}", result.is_error);
 
 client.shutdown().await;
 # Ok(())
+# }
 # }
 ```
 
