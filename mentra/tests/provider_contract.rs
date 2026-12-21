@@ -38,6 +38,22 @@ impl Provider for Local {
     }
 }
 
+#[test]
+fn registering_a_shared_provider_does_not_wrap_or_chain_its_session() {
+    let typed = Arc::new(Local);
+    let original: Arc<dyn Provider> = typed.clone();
+    assert!(Arc::ptr_eq(&original, &typed.into_shared()));
+    let mut registry = mentra::ProviderRegistry::default();
+    registry.register_provider_instance(original.clone());
+    let shared = registry.get_provider(None).unwrap();
+    assert!(Arc::ptr_eq(&original, &shared));
+    registry.register_provider_instance(ProviderSessionScope::new(shared));
+    assert!(Arc::ptr_eq(
+        &original,
+        &registry.get_provider(None).unwrap()
+    ));
+}
+
 #[tokio::test]
 async fn a_runtime_provider_round_trips_through_the_protocol_registry() {
     let scope: provider_core::ProviderSessionScope = ProviderSessionScope::new(Local);
@@ -84,9 +100,7 @@ fn a_protocol_adapter_uses_the_same_registration_entry_point() {
 #[test]
 fn replacing_a_preset_drops_its_old_embedding_credentials() {
     let mut registry = provider_core::ProviderRegistry::default();
-    registry
-        .register_builtin_provider(mentra::BuiltinProvider::OpenAI, "never-used")
-        .unwrap();
+    registry.register_builtin_provider(mentra::BuiltinProvider::OpenAI, "never-used");
     let id = mentra::ProviderId::from(mentra::BuiltinProvider::OpenAI);
     assert!(registry.embedding_provider_for(&id).is_some());
     registry.register_provider_instance(provider_core::responses::openai("second"));
@@ -207,4 +221,36 @@ async fn file_profiles_are_available_or_explicitly_rejected() {
             }
         }
     }
+}
+
+#[test]
+fn listing_uses_the_descriptor_captured_when_registering() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    #[derive(Default)]
+    struct Counting(AtomicUsize);
+
+    #[async_trait]
+    impl Provider for Counting {
+        fn descriptor(&self) -> ProviderDescriptor {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Local.descriptor()
+        }
+        async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {
+            Local.list_models().await
+        }
+        async fn stream(&self, request: Request<'_>) -> Result<ProviderEventStream, ProviderError> {
+            Local.stream(request).await
+        }
+    }
+
+    let source = Arc::new(Counting::default());
+    let runtime = Runtime::empty_builder()
+        .with_store(VolatileRuntimeStore::new())
+        .with_provider_instance(source.clone())
+        .build()
+        .unwrap();
+    for _ in 0..2 {
+        assert_eq!(runtime.providers(), [Local.descriptor()]);
+    }
+    assert_eq!(source.0.load(Ordering::Relaxed), 1);
 }

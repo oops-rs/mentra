@@ -12,18 +12,16 @@ impl RuntimeBuilder {
         api_key: Option<impl Into<String>>,
     ) -> Self {
         if let Some(api_key) = api_key {
-            let _ = self
-                .handle
+            self.handle
                 .registry_mut()
-                .register_builtin_provider(id, api_key.into());
+                .register_builtin_provider(id, api_key);
         }
         self
     }
 
     /// Registers a builtin provider from an API key.
     pub fn with_provider(mut self, id: BuiltinProvider, api_key: impl Into<String>) -> Self {
-        let _ = self
-            .handle
+        self.handle
             .registry_mut()
             .register_builtin_provider(id, api_key);
         self
@@ -71,18 +69,14 @@ impl RuntimeBuilder {
         };
         self.handle
             .registry_mut()
-            .register_shared_provider(provider);
+            .register_provider_instance(provider);
         self
     }
 }
 
 impl Runtime {
     /// Registers a builtin provider from an API key.
-    pub fn register_provider(
-        &mut self,
-        id: BuiltinProvider,
-        api_key: impl Into<String>,
-    ) -> Result<(), String> {
+    pub fn register_provider(&mut self, id: BuiltinProvider, api_key: impl Into<String>) {
         self.handle
             .registry_mut()
             .register_builtin_provider(id, api_key)
@@ -119,7 +113,7 @@ impl Runtime {
         base_url: impl AsRef<str>,
         api_key: impl Into<String>,
     ) {
-        self.handle.registry_mut().register_shared_provider(
+        self.handle.registry_mut().register_provider_instance(
             crate::provider::openai_compatible::new(id, base_url, api_key),
         );
     }
@@ -131,7 +125,7 @@ impl Runtime {
         id: impl Into<crate::provider::ProviderId>,
         base_url: impl AsRef<str>,
     ) {
-        self.handle.registry_mut().register_shared_provider(
+        self.handle.registry_mut().register_provider_instance(
             crate::provider::openai_compatible::without_credentials(id, base_url),
         );
     }

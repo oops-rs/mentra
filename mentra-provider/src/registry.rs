@@ -47,6 +47,15 @@ pub trait ProviderSession: Send + Sync {
 /// Transport-neutral provider registration interface.
 #[async_trait]
 pub trait Provider: Send + Sync {
+    /// Erase an owned provider for storage or registration. Already shared
+    /// providers and session scopes transfer the original allocation.
+    fn into_shared(self) -> Arc<dyn Provider>
+    where
+        Self: Sized + 'static,
+    {
+        Arc::new(self)
+    }
+
     /// Stable identity of this provider, including a custom one with
     /// no relationship to any built-in transport.
     fn descriptor(&self) -> ProviderDescriptor;
@@ -156,7 +165,7 @@ impl ProviderSessionScope {
         P: Provider + 'static,
     {
         Self {
-            inner: Arc::new(provider),
+            inner: provider.into_shared(),
         }
     }
 
@@ -197,11 +206,24 @@ impl ProviderSessionScope {
 // must preserve its overrides, including compact, send and scope creation.
 trait SharedProvider: Send + Sync {
     fn shared(&self) -> &dyn Provider;
+    fn into_inner(self) -> Arc<dyn Provider>;
 }
 
 impl SharedProvider for ProviderSessionScope {
     fn shared(&self) -> &dyn Provider {
         self.inner.as_ref()
+    }
+    fn into_inner(self) -> Arc<dyn Provider> {
+        self.inner
+    }
+}
+
+impl<P: Provider + 'static> SharedProvider for Arc<P> {
+    fn shared(&self) -> &dyn Provider {
+        self.as_ref()
+    }
+    fn into_inner(self) -> Arc<dyn Provider> {
+        self
     }
 }
 
@@ -209,10 +231,20 @@ impl SharedProvider for Arc<dyn Provider> {
     fn shared(&self) -> &dyn Provider {
         self.as_ref()
     }
+    fn into_inner(self) -> Arc<dyn Provider> {
+        self
+    }
 }
 
 #[async_trait]
 impl<P: SharedProvider> Provider for P {
+    fn into_shared(self) -> Arc<dyn Provider>
+    where
+        Self: Sized + 'static,
+    {
+        self.into_inner()
+    }
+
     fn capabilities(&self) -> ProviderCapabilities {
         self.shared().capabilities()
     }
@@ -267,6 +299,7 @@ impl<P: SharedProvider> Provider for P {
 /// One model registration and its optional embedding adapter. Replacing
 /// the model also removes any credentials attached to the old embedding.
 struct Registration {
+    descriptor: ProviderDescriptor,
     model: Arc<dyn Provider>,
     embeddings: Option<Arc<dyn crate::EmbeddingProvider>>,
 }
@@ -280,14 +313,7 @@ pub struct ProviderRegistry {
 
 impl ProviderRegistry {
     pub fn register_provider_instance<P: Provider + 'static>(&mut self, provider: P) {
-        self.register_shared_provider(Arc::new(provider));
-    }
-
-    pub fn register_shared_provider(&mut self, model: Arc<dyn Provider>) {
-        self.insert(Registration {
-            model,
-            embeddings: None,
-        });
+        self.insert(provider.into_shared(), None);
     }
 
     pub fn register_with_embeddings(
@@ -295,14 +321,23 @@ impl ProviderRegistry {
         model: Arc<dyn Provider>,
         embeddings: Arc<dyn crate::EmbeddingProvider>,
     ) {
-        self.insert(Registration {
-            model,
-            embeddings: Some(embeddings),
-        });
+        self.insert(model, Some(embeddings));
     }
 
-    fn insert(&mut self, entry: Registration) {
-        let id = entry.model.descriptor().id;
+    fn insert(
+        &mut self,
+        model: Arc<dyn Provider>,
+        embeddings: Option<Arc<dyn crate::EmbeddingProvider>>,
+    ) {
+        // Capture the identity once. Listing the registry is local and
+        // cannot observe a different ID than the key used for resolution.
+        let descriptor = model.descriptor();
+        let id = descriptor.id.clone();
+        let entry = Registration {
+            descriptor,
+            model,
+            embeddings,
+        };
         if self.entries.insert(id.clone(), entry).is_none() {
             self.order.push(id);
         }
@@ -323,7 +358,7 @@ impl ProviderRegistry {
     }
 
     pub fn descriptors(&self) -> Vec<ProviderDescriptor> {
-        self.registrations().map(|p| p.model.descriptor()).collect()
+        self.registrations().map(|p| p.descriptor.clone()).collect()
     }
 
     /// First embedding-capable registration, if any.

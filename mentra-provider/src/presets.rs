@@ -10,16 +10,12 @@ use std::sync::Arc;
 impl ProviderRegistry {
     /// Install a built-in adapter. Responses and embeddings on a preset
     /// share the same HTTP client and credential source when possible.
-    pub fn register_builtin_provider(
-        &mut self,
-        id: BuiltinProvider,
-        api_key: impl Into<String>,
-    ) -> Result<(), String> {
+    pub fn register_builtin_provider(&mut self, id: BuiltinProvider, api_key: impl Into<String>) {
         match id {
             BuiltinProvider::Anthropic => {
-                self.register_shared_provider(anthropic::provider(api_key))
+                self.register_provider_instance(anthropic::provider(api_key))
             }
-            BuiltinProvider::Gemini => self.register_shared_provider(gemini::provider(api_key)),
+            BuiltinProvider::Gemini => self.register_provider_instance(gemini::provider(api_key)),
             BuiltinProvider::OpenAI | BuiltinProvider::OpenRouter => {
                 let provider = Arc::new(if id == BuiltinProvider::OpenAI {
                     crate::responses::openai(api_key)
@@ -31,7 +27,6 @@ impl ProviderRegistry {
             BuiltinProvider::Ollama => self.register_ollama(),
             BuiltinProvider::LmStudio => self.register_lmstudio(),
         }
-        Ok(())
     }
 
     /// Register Ollama using its local endpoint.
