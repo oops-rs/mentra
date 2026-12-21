@@ -14,15 +14,12 @@ use crate::{
     ContentBlock,
     agent::{Agent, AgentStatus},
     error::RuntimeError,
-    runtime::{RunOptions, next_id},
+    runtime::{CancellationToken, RunOptions, next_id},
     tool::{ReviewedToolResult, ToolCall},
     transcript::{ChildToolEvent, TranscriptItem},
 };
 
-use super::{
-    PARALLEL_JOIN_POLL_INTERVAL, RoundEffect, ScheduledToolCall, ToolCallBatch, ToolCallSchedule,
-    ToolRuntime,
-};
+use super::{RoundEffect, ScheduledToolCall, ToolCallBatch, ToolCallSchedule, ToolRuntime};
 
 pub(in crate::tool) struct ActiveToolCall<'a> {
     pub(in crate::tool) call: &'a ToolCall,
@@ -284,7 +281,9 @@ impl CompositionControl {
         evaluation: F,
     ) -> Result<F::Output, CompositionExit> {
         let mut evaluation = pin!(evaluation);
-        let mut limits = pin!(wait_for_run_limit(options));
+        // The outer run guard watches hard limits for all tools. Only
+        // active compositions also need to wake for a graceful stop.
+        let mut stop = pin!(CancellationToken::wait_for(options.stop.as_ref()));
         poll_fn(|cx| {
             if self.active.load(Ordering::Relaxed)
                 && let Some(exit) = CompositionExit::run_limit(options)
@@ -297,8 +296,8 @@ impl CompositionControl {
                 if let Some(exit) = self.exit.lock().expect("composition exit poisoned").take() {
                     return Poll::Ready(Err(exit));
                 }
-                if let Poll::Ready(exit) = limits.as_mut().poll(cx) {
-                    return Poll::Ready(Err(exit));
+                if stop.as_mut().poll(cx).is_ready() {
+                    return Poll::Ready(Err(CompositionExit::Stop));
                 }
             }
             output.map(Ok)
@@ -307,30 +306,16 @@ impl CompositionControl {
     }
 }
 
-async fn wait_for_run_limit(options: &RunOptions) -> CompositionExit {
-    if options.cancellation.is_none() && options.stop.is_none() && options.deadline.is_none() {
-        return pending().await;
-    }
-    loop {
-        if let Some(exit) = CompositionExit::run_limit(options) {
-            return exit;
-        }
-        tokio::time::sleep(PARALLEL_JOIN_POLL_INTERVAL).await;
-    }
-}
-
 /// Admission may await permission or run a hook that requests a stop. Check
 /// again before entering the handler, with the composing evaluation still
 /// responsible for ending the run and closing its parent call.
-pub(super) async fn check_before_child_handler(
+pub(super) async fn check_before_handler(
     options: &RunOptions,
     is_child: bool,
 ) -> Result<(), RuntimeError> {
-    if is_child {
-        options.check_limits()?;
-        if options.stop_requested() {
-            return pending().await;
-        }
+    options.check_limits()?;
+    if is_child && options.stop_requested() {
+        return pending().await;
     }
     Ok(())
 }

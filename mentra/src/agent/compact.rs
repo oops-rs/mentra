@@ -148,10 +148,8 @@ impl Agent {
             Some(run) => CompactionModel::in_run(self.provider.as_ref(), &run.requests),
             None => CompactionModel::new(self.provider.as_ref()),
         };
-        let Some(proposal) = self
-            .runtime
-            .compaction_engine()
-            .compact(model, {
+        let Some(proposal) = bounds
+            .guard(self.runtime.compaction_engine().compact(model, {
                 let mut request = compaction_request_from_agent(
                     self.model(),
                     self.memory.state().context_transcript(),
@@ -161,8 +159,8 @@ impl Agent {
                 );
                 request.instructions = instructions.map(str::to_string);
                 request
-            })
-            .await?
+            }))
+            .await??
         else {
             return Ok(None);
         };

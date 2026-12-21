@@ -1,3 +1,4 @@
+mod bounds;
 mod command;
 mod execution_hooks;
 mod hooks;
@@ -7,6 +8,7 @@ mod run_locals;
 /// Container and sandbox environment detection.
 pub mod sandbox;
 
+pub use bounds::RunBounds;
 pub use command::{
     CommandOutput, CommandRequest, CommandSpec, ExecOutput, LocalRuntimeExecutor, RuntimeExecutor,
     read_limited_file,

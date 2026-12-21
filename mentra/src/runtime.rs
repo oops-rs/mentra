@@ -40,11 +40,11 @@ pub use control::{
     ExecutionHookRegistration, ExecutionHookSnapshot, ExecutionHooks, HookDecision,
     LocalRuntimeExecutor, PostExecutionContext, PostExecutionHook, PostExecutionHookRegistration,
     PostExecutionHooks, PreExecutionContext, PreExecutionHook, PreExecutionHookRegistration,
-    PreExecutionHooks, ProviderRetry, ResultDecision, RunLocals, RunOptions, RuntimeExecutor,
-    RuntimeHook, RuntimeHookEvent, RuntimeHooks, RuntimePolicy, SharedExecutionHookRegistration,
-    SharedHookRegistrationConflict, SharedPostExecutionHookRegistration,
-    SharedPreExecutionHookRegistration, ShellValidationMode, is_transient_provider_error,
-    is_transient_runtime_error, normalize_policy_root,
+    PreExecutionHooks, ProviderRetry, ResultDecision, RunBounds, RunLocals, RunOptions,
+    RuntimeExecutor, RuntimeHook, RuntimeHookEvent, RuntimeHooks, RuntimePolicy,
+    SharedExecutionHookRegistration, SharedHookRegistrationConflict,
+    SharedPostExecutionHookRegistration, SharedPreExecutionHookRegistration, ShellValidationMode,
+    is_transient_provider_error, is_transient_runtime_error, normalize_policy_root,
 };
 pub use error::{ErrorCategory, RuntimeError};
 pub use file_store::FileRuntimeStore;

@@ -2,16 +2,15 @@
 mod tests;
 
 mod archive;
-mod bounds;
 mod model;
 mod projection;
 
 use projection::{fit_input, summary_input};
 
+pub use crate::runtime::RunBounds as CompactionBounds;
 pub(crate) use archive::archive_transcript;
 #[cfg(test)]
 pub(crate) use archive::cleanup_old_transcripts;
-pub use bounds::CompactionBounds;
 pub use model::CompactionModel;
 
 use std::{borrow::Cow, collections::HashSet, path::PathBuf};

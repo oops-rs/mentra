@@ -153,7 +153,13 @@ pub enum EarlyEnd {
 /// its own options struct can still derive `Debug` on that struct.
 #[derive(Clone, Default)]
 pub struct CancellationToken {
-    cancelled: Arc<AtomicBool>,
+    signal: Arc<Signal>,
+}
+
+#[derive(Default)]
+struct Signal {
+    cancelled: AtomicBool,
+    wake: tokio::sync::Notify,
 }
 
 impl std::fmt::Debug for CancellationToken {
@@ -166,11 +172,31 @@ impl std::fmt::Debug for CancellationToken {
 
 impl CancellationToken {
     pub fn cancel(&self) {
-        self.cancelled.store(true, Ordering::SeqCst);
+        if !self.signal.cancelled.swap(true, Ordering::AcqRel) {
+            self.signal.wake.notify_waiters();
+        }
     }
 
     pub fn is_cancelled(&self) -> bool {
-        self.cancelled.load(Ordering::SeqCst)
+        self.signal.cancelled.load(Ordering::Acquire)
+    }
+
+    /// Wait for cancellation. All current listeners wake and later callers
+    /// complete immediately, even if the token was tripped on another thread.
+    pub async fn cancelled(&self) {
+        // notify_waiters reaches a Notified from creation, including the
+        // interval between testing the flag and first polling the future.
+        let notified = self.signal.wake.notified();
+        if !self.is_cancelled() {
+            notified.await;
+        }
+    }
+
+    pub(crate) async fn wait_for(token: Option<&Self>) {
+        match token {
+            Some(token) => token.cancelled().await,
+            None => std::future::pending().await,
+        }
     }
 }
 
@@ -419,22 +445,7 @@ impl RunOptions {
     }
 
     pub(crate) fn check_limits(&self) -> Result<(), RuntimeError> {
-        if self
-            .cancellation
-            .as_ref()
-            .is_some_and(CancellationToken::is_cancelled)
-        {
-            return Err(RuntimeError::Cancelled);
-        }
-
-        if self
-            .deadline
-            .is_some_and(|deadline| SystemTime::now() >= deadline)
-        {
-            return Err(RuntimeError::DeadlineExceeded);
-        }
-
-        Ok(())
+        super::bounds::check(self.cancellation.as_ref(), self.deadline)
     }
 
     /// Whether a graceful stop has been requested via [`stop`](Self::stop). The

@@ -7,12 +7,11 @@ use std::{borrow::Cow, collections::HashMap, ops::ControlFlow, time::Duration};
 use crate::{
     ContentBlock, Message, Role,
     background::BackgroundNotification,
-    compaction::CompactionBounds as RunBounds,
     error::RuntimeError,
     memory::journal::PendingTurnState,
     memory::{MemoryScope, MemorySearchRequest, build_search_query, recalled_memory_message},
     provider::Request,
-    runtime::{RunOptions, RuntimeHookEvent, control::is_transient_provider_error},
+    runtime::{RunBounds, RunOptions, RuntimeHookEvent, control::is_transient_provider_error},
     team::format_inbox,
     tool::{ToolCall, ToolRuntime},
     transcript::{DelegationArtifact, DelegationKind, DelegationStatus},
@@ -33,6 +32,7 @@ const MEMORY_SEARCH_TIMEOUT: Duration = Duration::from_millis(250);
 pub(super) struct TurnRunner<'a> {
     agent: &'a mut Agent,
     options: RunOptions,
+    bounds: RunBounds,
     /// Transient transport-connection retries made so far, counted separately
     /// from `model_requests` (which includes them) and from the loop's `rounds`
     /// counter (which counts only completed logical rounds). See
@@ -51,6 +51,7 @@ impl<'a> TurnRunner<'a> {
         let tool_runtime = ToolRuntime::new(agent);
         Self {
             agent,
+            bounds: RunBounds::from_run_options(&options),
             options,
             transport_retries: 0,
             tool_runtime,
@@ -137,9 +138,13 @@ impl<'a> TurnRunner<'a> {
             .map(|_| collect_tool_call_names(&tool_calls));
 
         let execution = self
-            .tool_runtime
-            .execute_calls(self.agent, &self.options, tool_calls)
-            .await?;
+            .bounds
+            .guard(
+                self.tool_runtime
+                    .execute_calls(self.agent, &self.options, tool_calls),
+            )
+            .await??;
+        self.options.check_limits()?;
 
         let tool_results = call_names
             .map(|names| summarize_tool_results(&execution.results, &names))
@@ -241,9 +246,7 @@ impl<'a> TurnRunner<'a> {
                         self.agent.model_requests().issued(),
                         self.transport_retries,
                     );
-                    let decision = RunBounds::from_run_options(&self.options)
-                        .guard(policy.on_round(context))
-                        .await?;
+                    let decision = self.bounds.guard(policy.on_round(context)).await?;
                     self.options.check_limits()?;
                     match decision {
                         RoundDecision::Stop => return Ok(false),
@@ -334,7 +337,6 @@ impl<'a> TurnRunner<'a> {
             provider_request_options,
         };
         let mut attempt = 0usize;
-        let bounds = RunBounds::from_run_options(&self.options);
         let stream = loop {
             self.options.check_limits()?;
             self.agent.model_requests().reserve()?;
@@ -355,7 +357,7 @@ impl<'a> TurnRunner<'a> {
                 self.agent
                     .emit_event(AgentEvent::RequestToolResultsElided { details });
             }
-            match bounds.guard(provider.stream(request.clone())).await? {
+            match self.bounds.guard(provider.stream(request.clone())).await? {
                 Ok(stream) => {
                     self.agent
                         .runtime
@@ -396,7 +398,7 @@ impl<'a> TurnRunner<'a> {
                         max_attempts: self.options.retry_budget as u32,
                         next_delay_ms: delay.as_millis() as u64,
                     });
-                    bounds.sleep(delay).await?;
+                    self.bounds.sleep(delay).await?;
                     continue;
                 }
                 Err(error) => {
@@ -426,9 +428,8 @@ impl<'a> TurnRunner<'a> {
         // The compaction about to happen is part of this turn, so it runs
         // under this turn's bounds: a cancel mid-summarization ends the run
         // instead of waiting for the summarizer.
-        let compaction_bounds = RunBounds::from_run_options(&self.options);
         self.agent
-            .auto_compact_if_needed(&compaction_bounds, Some(&self.options))
+            .auto_compact_if_needed(&self.bounds, Some(&self.options))
             .await?;
         let (mut stream, attempt) = match self.open_model_stream().await {
             Ok(opened) => opened,
@@ -448,7 +449,7 @@ impl<'a> TurnRunner<'a> {
                     .compact_history(
                         CompactionTrigger::Auto,
                         None,
-                        &compaction_bounds,
+                        &self.bounds,
                         Some(&self.options),
                     )
                     .await?
@@ -468,15 +469,12 @@ impl<'a> TurnRunner<'a> {
         self.agent.sync_memory_snapshot();
 
         loop {
-            let event = compaction_bounds
-                .guard(stream.recv())
-                .await
-                .and_then(|event| {
-                    if event.is_some() {
-                        self.options.check_limits()?;
-                    }
-                    Ok(event)
-                });
+            let event = self.bounds.guard(stream.recv()).await.and_then(|event| {
+                if event.is_some() {
+                    self.options.check_limits()?;
+                }
+                Ok(event)
+            });
             let event = match event {
                 Ok(Some(event)) => event,
                 Ok(None) => break,

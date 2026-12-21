@@ -1056,3 +1056,51 @@ async fn replay_safe_and_refused_calls_can_still_roll_back() {
         assert_eq!(agent.resume().await.unwrap().text(), "retried");
     }
 }
+
+#[tokio::test]
+async fn hard_cancellation_abandons_an_exclusive_wait_and_preserves_its_unknown_effect() {
+    let ran = Arc::new(AtomicUsize::new(0));
+    let started = Arc::new(Notify::new());
+    let runtime = Runtime::empty_builder()
+        .with_store(crate::runtime::VolatileRuntimeStore::new())
+        .with_provider_instance(provider(vec![tool_use_stream(
+            MODEL,
+            "effect",
+            "in_flight",
+            "{}",
+        )]))
+        .with_tool(InFlight {
+            ran: ran.clone(),
+            started: started.clone(),
+        })
+        .build()
+        .unwrap();
+    let mut agent = runtime
+        .spawn("agent", model_info(MODEL, BuiltinProvider::Anthropic))
+        .unwrap();
+    let cancel = CancellationToken::default();
+    let run = agent.run(
+        vec![ContentBlock::text("act")],
+        RunOptions {
+            cancellation: Some(cancel.clone()),
+            ..Default::default()
+        },
+    );
+    let (outcome, ()) = timeout(Duration::from_secs(3), async {
+        tokio::join!(run, async {
+            started.notified().await;
+            cancel.cancel()
+        })
+    })
+    .await
+    .expect("cancellation must wake a pending handler");
+    assert!(matches!(outcome, Err(RuntimeError::Cancelled)));
+    assert_eq!(ran.load(Ordering::SeqCst), 1);
+    assert!(agent.has_interrupted_turn());
+    assert!(result(&agent, "effect").is_error);
+    assert_eq!(agent.turn_accounting().unwrap().unwrap().tool_charges, 1);
+    assert!(matches!(
+        agent.resume().await,
+        Err(RuntimeError::NoResumableTurn)
+    ));
+}

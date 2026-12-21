@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, future::Future, path::PathBuf, sync::Arc, time:
 pub(super) mod child;
 
 pub(crate) use child::ChildDispatch;
-use child::{ActiveToolCall, CompositionControl, CompositionExit, check_before_child_handler};
+use child::{ActiveToolCall, CompositionControl, CompositionExit, check_before_handler};
 use tokio::task::JoinSet;
 
 use crate::{
@@ -28,8 +28,6 @@ use super::{
     paging::{READ_TOOL_RESULT_TOOL, ToolResultPager},
     truncation::{SpillBehavior, ToolOutputLimiter},
 };
-
-const PARALLEL_JOIN_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 pub(crate) struct ToolExecutionOutcome {
     pub(crate) results: Vec<ContentBlock>,
@@ -1214,8 +1212,7 @@ impl ToolRuntime {
                 None => std::future::pending().await,
             }
         };
-        let hard_limit = wait_for_hard_run_limit(&ctx.run_options);
-        tokio::pin!(authorization, timeout_wait, hard_limit);
+        tokio::pin!(authorization, timeout_wait);
         let result = tokio::select! {
             result = &mut authorization => result,
             () = &mut timeout_wait => {
@@ -1230,7 +1227,6 @@ impl ToolRuntime {
                     rewrite_source,
                 );
             }
-            error = &mut hard_limit => return Err(error),
         };
 
         match result {
@@ -1353,7 +1349,7 @@ impl ToolRuntime {
                 rewrite_source,
             } = admitted;
 
-            check_before_child_handler(options, is_child).await?;
+            check_before_handler(options, is_child).await?;
             if let Err(error) = self.begin_dispatch(agent, &call, &descriptor) {
                 let result = self.blocked_tool_result(&call, error);
                 let execution = self.completed_execution(
@@ -1386,65 +1382,45 @@ impl ToolRuntime {
             });
         }
 
-        while !join_set.is_empty() {
-            if let Err(error) = options.check_limits() {
-                join_set.abort_all();
-                return Err(error);
-            }
-            match tokio::time::timeout(PARALLEL_JOIN_POLL_INTERVAL, join_set.join_next()).await {
-                Ok(Some(Ok((
-                    index,
-                    call,
-                    descriptor,
-                    output,
-                    execution_hooks,
-                    rewrite_source,
-                )))) => {
-                    let (result, details, terminate, images) = self
-                        .tool_output_block(&call, output, rewrite_source.as_deref())
-                        .await;
-                    // RUNTIME defense: a parallel-lane execution can never end
-                    // the run — a `terminate: true` surfacing here is a tool
-                    // misuse (or a static-coercion gap), never honored as
-                    // termination, and never a silent race with the rest of
-                    // the batch.
-                    let (result, details, images) = if terminate {
-                        eprintln!(
-                            "warning: tool '{}' requested termination from a parallel \
+        // The driver's run guard interrupts the whole round. Dropping
+        // JoinSet aborts its unfinished tasks, including during admission.
+        while let Some(joined) = join_set.join_next().await {
+            options.check_limits()?;
+            let (index, call, descriptor, output, execution_hooks, rewrite_source) = joined
+                .map_err(|error| {
+                    RuntimeError::Store(format!("parallel tool task failed: {error}"))
+                })?;
+            let (result, details, terminate, images) = self
+                .tool_output_block(&call, output, rewrite_source.as_deref())
+                .await;
+            // RUNTIME defense: a parallel-lane execution can never end
+            // the run — a `terminate: true` surfacing here is a tool
+            // misuse (or a static-coercion gap), never honored as
+            // termination, and never a silent race with the rest of
+            // the batch.
+            let (result, details, images) = if terminate {
+                eprintln!(
+                    "warning: tool '{}' requested termination from a parallel \
                              execution; rejecting as a misuse error, run continues",
-                            call.name
-                        );
-                        (parallel_termination_rejected(&call), None, Vec::new())
-                    } else {
-                        (result, details, images)
-                    };
-                    let mut execution = self.completed_execution(
-                        agent,
-                        &call,
-                        &descriptor,
-                        result,
-                        RoundEffect::default(),
-                        details,
-                    );
-                    execution.execution_hooks = execution_hooks;
-                    execution.images = images;
-                    results[index] = Some(execution);
-                }
-                Ok(Some(Err(error))) => {
-                    join_set.abort_all();
-                    return Err(RuntimeError::Store(format!(
-                        "parallel tool task failed: {error}"
-                    )));
-                }
-                Ok(None) => break,
-                Err(_) => continue,
-            }
+                    call.name
+                );
+                (parallel_termination_rejected(&call), None, Vec::new())
+            } else {
+                (result, details, images)
+            };
+            let mut execution = self.completed_execution(
+                agent,
+                &call,
+                &descriptor,
+                result,
+                RoundEffect::default(),
+                details,
+            );
+            execution.execution_hooks = execution_hooks;
+            execution.images = images;
+            results[index] = Some(execution);
         }
-
-        if let Err(error) = options.check_limits() {
-            join_set.abort_all();
-            return Err(error);
-        }
+        options.check_limits()?;
 
         let mut ordered = Vec::with_capacity(len);
         for result in results {
@@ -1499,7 +1475,7 @@ impl ToolRuntime {
             rewrite_source,
         } = admitted;
 
-        check_before_child_handler(options, parent.is_some()).await?;
+        check_before_handler(options, parent.is_some()).await?;
         if let Err(error) = self.begin_dispatch(agent, &call, &descriptor) {
             let result = self.blocked_tool_result(&call, error);
             return Ok(self.completed_execution(
@@ -1698,19 +1674,6 @@ fn parallel_termination_rejected(call: &ToolCall) -> ContentBlock {
         )
         .into(),
         is_error: true,
-    }
-}
-
-async fn wait_for_hard_run_limit(options: &RunOptions) -> RuntimeError {
-    if options.cancellation.is_none() && options.deadline.is_none() {
-        return std::future::pending().await;
-    }
-
-    loop {
-        if let Err(error) = options.check_limits() {
-            return error;
-        }
-        tokio::time::sleep(PARALLEL_JOIN_POLL_INTERVAL).await;
     }
 }
 
