@@ -7,9 +7,13 @@ use serde::{Deserialize, Serialize};
 pub struct SessionId(String);
 
 impl SessionId {
+    /// Creates a session ID with a fresh 64-bit nonce.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the system random source is unavailable.
     pub fn new() -> Self {
-        use rand::Rng;
-        let nonce: u64 = rand::rng().random();
+        let nonce = getrandom::u64().expect("system randomness unavailable for a session ID");
         Self(format!(
             "session-{:x}-{:x}",
             std::time::SystemTime::now()

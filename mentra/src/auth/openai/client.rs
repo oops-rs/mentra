@@ -2,7 +2,6 @@ use std::{collections::BTreeMap, net::SocketAddr, time::Duration as StdDuration}
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use jiff::{SignedDuration, Timestamp};
-use rand::RngCore;
 use reqwest::StatusCode;
 use ring::digest::{SHA256, digest};
 use serde::{Deserialize, Serialize};
@@ -29,7 +28,7 @@ pub enum OpenAIOAuthError {
     Url(#[from] url::ParseError),
     #[error("failed to encode or decode json: {0}")]
     Json(#[from] serde_json::Error),
-    #[error("failed to bind loopback callback listener: {0}")]
+    #[error("OAuth I/O failed ({0})")]
     Io(#[from] std::io::Error),
     #[error("oauth endpoint returned HTTP {status}: {body}")]
     Http { status: StatusCode, body: String },
@@ -132,9 +131,9 @@ impl OpenAIOAuthClient {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let redirect_addr = listener.local_addr()?;
         let redirect_uri = loopback_redirect_uri(redirect_addr)?;
-        let code_verifier = random_base64_url(32);
+        let code_verifier = random_base64_url()?;
         let code_challenge = pkce_s256(&code_verifier);
-        let state = random_base64_url(32);
+        let state = random_base64_url()?;
 
         let mut authorize_url = self.auth_url.clone();
         authorize_url
@@ -295,10 +294,10 @@ fn pkce_s256(verifier: &str) -> String {
     URL_SAFE_NO_PAD.encode(digest(&SHA256, verifier.as_bytes()))
 }
 
-fn random_base64_url(len: usize) -> String {
-    let mut bytes = vec![0_u8; len];
-    rand::rng().fill_bytes(&mut bytes);
-    URL_SAFE_NO_PAD.encode(bytes)
+fn random_base64_url() -> std::io::Result<String> {
+    let mut bytes = [0_u8; 32];
+    getrandom::fill(&mut bytes)?;
+    Ok(URL_SAFE_NO_PAD.encode(bytes))
 }
 
 fn success_response() -> &'static str {
@@ -350,5 +349,24 @@ mod tests {
         assert!(!challenge.contains('='));
         assert!(!challenge.contains('+'));
         assert!(!challenge.contains('/'));
+    }
+
+    #[tokio::test]
+    async fn authorization_uses_separate_32_byte_values_for_the_verifier_and_state() {
+        let pending = OpenAIOAuthClient::default()
+            .start_authorization()
+            .await
+            .unwrap();
+        assert!(pending.code_verifier != pending.state);
+        for value in [&pending.code_verifier, &pending.state] {
+            assert_eq!(value.len(), 43);
+            assert_eq!(URL_SAFE_NO_PAD.decode(value).unwrap().len(), 32);
+        }
+        let params = pending
+            .authorize_url()
+            .query_pairs()
+            .collect::<BTreeMap<_, _>>();
+        assert!(params["state"] == pending.state);
+        assert!(params["code_challenge"] == pkce_s256(&pending.code_verifier));
     }
 }
