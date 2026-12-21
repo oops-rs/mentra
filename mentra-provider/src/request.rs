@@ -90,7 +90,8 @@ pub enum ResponsesStateMode {
     ///
     /// An unknown HTTP endpoint may receive one capability probe before Hybrid
     /// learns that `previous_response_id` is unsupported. Hosts that already
-    /// know this can disable the probe on [`crate::responses::ResponsesProvider`].
+    /// know this can disable the probe on `ResponsesProvider` with the
+    /// `http-providers` feature enabled.
     Hybrid,
     /// Require provider-side state chaining once a previous response id is available.
     Stateful,

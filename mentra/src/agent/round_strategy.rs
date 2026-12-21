@@ -192,7 +192,7 @@ impl<'a> RoundContext<'a> {
 
     /// Model attempts issued by this run, including in-run compaction,
     /// transient retries and resends after a context overflow. These are the
-    /// attempts charged against [`crate::runtime::RunOptions::model_budget`].
+    /// attempts charged against the `model_budget` in [`crate::runtime::RunOptions`].
     pub fn model_requests(&self) -> usize {
         self.model_requests
     }
