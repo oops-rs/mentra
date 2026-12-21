@@ -27,6 +27,39 @@ MSRV: Rust 1.88.
 - LM Studio provider support via the OpenAI-compatible Responses API
 - image inputs for OpenAI and Anthropic, plus inline image bytes for Gemini
 
+## Choosing Cargo features
+
+The default build includes SQLite and the Responses WebSocket transport.
+Responses requests use HTTP and SSE unless the caller selects WebSocket.
+If your host only uses HTTP and needs to keep its SQLite sessions, enable
+just the store.
+
+```toml
+[dependencies]
+mentra = { version = "0.39.1", default-features = false, features = ["store-sqlite"] }
+```
+
+| Feature | What it enables |
+| --- | --- |
+| `store-sqlite` | SQLite and Hybrid stores, including persistent memory search |
+| `responses-websocket` | Explicit WebSocket transport for Responses providers |
+| `openai-oauth` | OpenAI OAuth login and credential storage |
+| `a2a` | Agent2Agent client and remote tool bridge |
+| `test-utils` | Scripted providers and mock runtimes for tests |
+
+With both defaults off, the default persistent store becomes
+`FileRuntimeStore`. It cannot open a SQLite database. Disabling the
+WebSocket transport leaves HTTP streaming available. An explicit WebSocket
+request then returns a capability error.
+
+[Cargo combines feature requests](https://doc.rust-lang.org/cargo/reference/features.html#feature-unification)
+from dependencies in the same build. Check
+`cargo tree -e features -i mentra-provider` if another dependency still
+enables WebSocket. For Rust 1.88
+hosts, check `cargo tree -e features -i tokio` as well. Tokio 1.55's optional
+`parking_lot` backend requires Rust 1.95. Mentra 0.39.1 leaves this choice
+to the host.
+
 ## OpenAI Decisions
 
 Use the independently invoked Decisions client for classification and scoring.
