@@ -29,35 +29,57 @@ MSRV: Rust 1.88.
 
 ## Choosing Cargo features
 
-The default build includes SQLite and the Responses WebSocket transport.
-Responses requests use HTTP and SSE unless the caller selects WebSocket.
-If your host only uses HTTP and needs to keep its SQLite sessions, enable
-just the store.
+The default build includes all six features marked **yes**. For a host
+that supplies the model and its tools, start with the minimal build.
 
 ```toml
 [dependencies]
-mentra = { version = "0.39.1", default-features = false, features = ["store-sqlite"] }
+mentra = { version = "0.40.0", default-features = false }
 ```
 
-| Feature | What it enables |
-| --- | --- |
-| `store-sqlite` | SQLite and Hybrid stores, including persistent memory search |
-| `responses-websocket` | Explicit WebSocket transport for Responses providers |
-| `openai-oauth` | OpenAI OAuth login and credential storage |
-| `a2a` | Agent2Agent client and remote tool bridge |
-| `test-utils` | Scripted providers and mock runtimes for tests |
+| Feature | Default | Capability |
+| --- | --- | --- |
+| `http-providers` | yes | Built-in model adapters and compatible HTTP endpoints |
+| `responses-websocket` | yes | Responses WebSocket transport, including `http-providers` |
+| `responses-zstd` | yes | Zstd request compression, including `http-providers` |
+| `mcp-client` | yes | MCP clients and tool registration over stdio, SSE and Streamable HTTP |
+| `builtin-files` | yes | Batched or split file tools |
+| `store-sqlite` | yes | SQLite and Hybrid stores, including persistent memory search |
+| `openai-oauth` | no | OpenAI OAuth helpers and `http-providers` |
+| `a2a` | no | Agent2Agent client and remote tool bridge |
+| `test-utils` | no | Scripted providers and mock runtimes |
 
-With both defaults off, the default persistent store becomes
-`FileRuntimeStore`. It cannot open a SQLite database. Disabling the
-WebSocket transport leaves HTTP streaming available. An explicit WebSocket
-request then returns a capability error.
+With defaults off, `Runtime::builder()` uses `FileRuntimeStore`. Shell,
+background and team tools remain available. Use `Runtime::empty_builder()`
+to choose the entire tool roster. The file profile defaults to `None` when
+`builtin-files` is off. An explicit unavailable profile fails at build time.
+Custom tools can still use policy-checked `read_file_bytes` and
+`write_file_bytes`.
+
+```rust,no_run
+use mentra::{Provider, Runtime, error::RuntimeError, runtime::VolatileRuntimeStore};
+
+fn host_runtime(provider: impl Provider + 'static) -> Result<Runtime, RuntimeError> {
+    Runtime::empty_builder()
+        .with_store(VolatileRuntimeStore::new())
+        .with_provider_instance(provider)
+        .build()
+}
+```
+
+For HTTP streaming and an existing SQLite store, enable
+`features = ["http-providers", "store-sqlite"]`. For the pre-0.40
+`--no-default-features` behavior, select
+`http-providers,builtin-files,mcp-client,responses-zstd`. A file store
+cannot read SQLite sessions. Explicit requests for a disabled WebSocket
+transport or disabled Zstd compression fail before dispatch.
 
 [Cargo combines feature requests](https://doc.rust-lang.org/cargo/reference/features.html#feature-unification)
 from dependencies in the same build. Check
 `cargo tree -e features -i mentra-provider` if another dependency still
 enables WebSocket. For Rust 1.88
 hosts, check `cargo tree -e features -i tokio` as well. Tokio 1.55's optional
-`parking_lot` backend requires Rust 1.95. Mentra 0.39.1 leaves this choice
+`parking_lot` backend requires Rust 1.95. Mentra leaves this choice
 to the host.
 
 ## OpenAI Decisions
@@ -281,19 +303,36 @@ let runtime = Runtime::builder()
 ```
 
 If your compatible endpoint needs different auth or extra headers, mutate the
-definition's `auth_scheme`, `headers`, `query_params`, or `retry` fields before
-registering it.
+definition's `auth_scheme`, `headers` or `query_params` before registering
+it. Configure the retry schedule on `RunOptions`.
 
 ## Architecture
 
-Mentra is organized around four runtime subsystems:
+The store owns durable conversations. A runtime assembles providers,
+tools and policy. A live agent owns an exclusive claim on its journal.
+A turn has one driver for admission, response commits, tools and strategy.
+Provider callbacks and events observe that work. Reopening the store
+requires no event replay.
 
-- execution: model providers, runtime policy, hooks, turn execution, and shell/background command routing
-- persistence: agent records, run state, task snapshots, leases, team state, background notifications, and memory
-- tooling: builtin and custom tools, optional skills, and typed app context
-- collaboration: persistent teammates, team inbox/request flows, and background task wakeups
+The default thread pool for teammates is created on demand when no Tokio
+handle is available. With persistent team state, resuming a teammate can
+wake it for inbox messages, background results or autonomous work.
 
-Persistent teammates are hosted as async actors on a shared Tokio runtime. Live actors are wake-driven rather than steady-state polled: inbox appends, protocol updates, background task completion, explicit resume, and autonomy timers wake the actor to process durable state already written to the store. After a restart, the persisted team inbox, protocol requests, and background notifications remain the source of truth, and `Runtime::resume(...)` revives teammate actors against that stored state.
+### Stopping and continuing
+
+Cancellation and deadlines interrupt asynchronous waits. A graceful stop
+keeps completed work. The model budget counts provider attempts including
+transport retries, summary requests and a resend after an applied overflow
+compaction. A failed attempt still counts. Token limits are soft and are
+checked at round boundaries. Tool limits count accepted reservations.
+
+A failed run can roll back calls explicitly marked
+`ToolDurability::ReplaySafe`. For other dispatched tools and for nested
+composition, the driver preserves the committed work. Check
+`has_interrupted_turn()` and use `continue_interrupted()` to continue
+from the transcript. An unresolved operation can have external effects
+even after cancellation. The host must reconcile those effects. A failed
+agent cannot undo changes already committed to a shared task board.
 
 ## Resolving A Model
 
@@ -1348,6 +1387,59 @@ Override these defaults when needed:
 
 - use `Runtime::builder().with_store(...)` for the SQLite store
 - customize `AgentConfig::task.tasks_dir`, `AgentConfig::team.team_dir`, and `AgentConfig::compaction.transcript_dir` for task, team, and transcript storage
+
+### Inspecting and recovering a store
+
+```rust,no_run
+use mentra::{AgentStore, FileRuntimeStore, error::RuntimeError};
+
+fn inspect(root: &std::path::Path, workspace: &str) -> Result<(), RuntimeError> {
+    let store = FileRuntimeStore::new(root);
+    let reader = store.reader();
+    for agent in reader.list_persisted_agents(workspace)? {
+        let source = reader.replay(&agent.id)?;
+        let working = reader.history(&agent.id)?;
+        if let Some(total) = reader.latest_turn_accounting(&agent.id)? {
+            let same_turn = reader.turn_accounting(&total.turn_id)?;
+            // Replace the host's saved total for this key on every read.
+        }
+    }
+    Ok(())
+}
+```
+
+The same API works on `runtime::SqliteRuntimeStore`, Hybrid and Volatile.
+Readers require no provider and do not initialize storage, repair a journal,
+interrupt work or requeue deliveries. A missing store reads as empty.
+
+Building a runtime now reports initialization errors and leaves running
+agents alone. Resume claims and repairs one agent before returning it.
+`Runtime::recover_agent(id)` explicitly repairs that agent without starting
+a model turn. `Runtime::recover_orphaned()` skips live writers and returns
+changed reports for the current runtime identifier. A second pass with no
+new abandoned work returns an empty list. Release the agent and its
+pending background work before deleting it. Conflicting writers receive
+`RuntimeError::LeaseUnavailable`.
+
+### Migrating from 0.39
+
+Stop old writers and back up the complete store before upgrading. Keep
+writers on one version. SQLite initialization adds delivery ownership to
+the inbox. File and Volatile keep task, team and background state in memory.
+
+- Replace `with_registered_provider` with `with_provider_instance` and
+  `register_registered_provider` with `register_provider_instance`.
+  Both crates expose the same `Provider` trait. Implement `descriptor`,
+  `list_models` and `stream`. Direct preset registration is infallible.
+- Use `ProviderError::transport` and `ProviderError::decode` to preserve
+  the original error as the source. HTTP adapters can use
+  `ProviderError::from_http_parts` with `provider::StatusCode`.
+- Custom compaction engines receive a borrowed `CompactionModel<'_>`.
+  Use it for every summary attempt. A standalone invocation can wrap its
+  provider with `CompactionModel::new(provider.as_ref())`.
+- Store implementors separate `initialize`, `agent_ids`, `bind_writer` and
+  `commit_recovery`. Serialize task edits in `TaskStore::mutate`.
+  Replace `RecoveryPrepared` observers with `AgentRecovered` observers.
 
 ### Upgrading to 0.39
 

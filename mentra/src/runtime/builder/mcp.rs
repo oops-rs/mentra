@@ -10,9 +10,8 @@ use std::sync::Arc;
 
 /// An MCP server to connect to during build, and how to reach it.
 ///
-/// This is internal so that the two public registration methods keep taking
-/// their own configuration types: [`McpServerConfig`] stays the stdio
-/// configuration and callers never gain a transport field to fill in.
+/// Each public registration method accepts its own transport configuration.
+/// [`McpServerConfig`] remains the stdio configuration.
 pub(super) enum McpRegistration {
     Stdio(Box<McpServerConfig>),
     Sse(Box<McpSseServerConfig>),

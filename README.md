@@ -27,6 +27,7 @@ An agent runtime for building tool-using LLM applications with Rust. It is:
 
 [Crate README](./mentra/README.md) |
 [Responses Coding Agent Guide](./docs/responses-coding-agent.md) |
+[Inspection, ownership and rounds](./docs/adr/0009-inspection-ownership-and-rounds.md) |
 [Conversation history and model context](./docs/adr/0008-conversation-history-and-model-context.md) |
 [API Docs](https://docs.rs/mentra) |
 [Examples](./examples) |
@@ -59,6 +60,19 @@ This repository is a small workspace:
 
 When a release changes both crates, publish `mentra-provider` first and then
 `mentra`. A runtime-only release publishes only `mentra`.
+
+## Embedding Mentra
+
+Use the defaults for built-in providers, MCP, file tools and SQLite.
+For a custom provider, `default-features = false` keeps the agent loop,
+policy, host tools, file-backed and volatile stores, and turn accounting.
+See the [feature guide](./mentra/README.md#choosing-cargo-features).
+
+A host can inspect a store without constructing a runtime. For example,
+`FileRuntimeStore::new(root).reader().latest_turn_accounting(agent_id)`
+requires only the `AgentStore` trait in scope. Building a runtime initializes
+storage. Resuming a session claims and repairs that session. Use
+`Runtime::recover_orphaned()` for an explicit sweep.
 
 ## Example
 

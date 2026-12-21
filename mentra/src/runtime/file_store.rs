@@ -42,15 +42,12 @@
 //!
 //! ## Concurrency
 //!
-//! Same stance as the SQLite store's documented one: one writer per agent,
-//! which mentra's runtime already holds. The file store adds no cross-process
-//! locking beyond its atomic writes for per-agent state — two processes (or
-//! two independently constructed stores) writing the same agent directory
-//! concurrently are outside the contract. `rules.json` is the exception:
-//! every mutation holds the stable `rules.lock` sidecar across its disk read,
-//! update, and atomic replace, so independently constructed stores and
-//! processes cannot lose one another's permission-rule updates. Within one
-//! process, clones share state and writes are serialized per agent.
+//! A runtime holds an exclusive OS file lock per live agent, including
+//! work that retains its claim. Another runtime can inspect the agent,
+//! but cannot resume, recover or delete it until that claim is released.
+//! Low-level writers must participate in this protocol. Permission updates
+//! share a separate `rules.lock` across processes for the entire read,
+//! update and replacement of `rules.json`.
 //!
 //! ## What this store deliberately does not persist
 //!
@@ -128,7 +125,7 @@ pub struct FileRuntimeStore {
 
 impl FileRuntimeStore {
     /// Creates a file store rooted at `root`. Nothing is created until the
-    /// store is first written to or prepared for recovery.
+    /// store is first written to or initialized by a runtime.
     pub fn new(root: impl Into<PathBuf>) -> Self {
         Self {
             root: root.into(),
