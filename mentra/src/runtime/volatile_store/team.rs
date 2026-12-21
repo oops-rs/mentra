@@ -12,6 +12,7 @@ struct TeamInboxEntry {
     recipient: String,
     message: TeamMessage,
     delivery_state: DeliveryState,
+    delivery_key: Option<String>,
 }
 
 /// Team roster, inbox, and protocol-request state namespaced by the
@@ -25,19 +26,61 @@ pub(super) struct TeamState {
 }
 
 impl TeamState {
-    pub(super) fn recover(&mut self, dir: &Path, name: &str) -> usize {
+    pub(super) fn settle(
+        &mut self,
+        dir: &Path,
+        name: &str,
+        delivery_key: Option<&str>,
+        to: DeliveryState,
+    ) -> usize {
         let team = path_key(dir);
-        let mut requeued = 0;
+        let mut count = 0;
         for entry in &mut self.inbox {
             if entry.team_dir == team
                 && entry.recipient == name
                 && entry.delivery_state == DeliveryState::Inflight
+                && entry.delivery_key.as_deref() == delivery_key
             {
-                entry.delivery_state = DeliveryState::Pending;
-                requeued += 1;
+                entry.delivery_state = to;
+                entry.delivery_key = None;
+                count += 1;
             }
         }
-        requeued
+        count
+    }
+}
+
+impl VolatileRuntimeStore {
+    pub(in crate::runtime) fn take_messages(
+        &self,
+        dir: &Path,
+        name: &str,
+        claim: Option<&str>,
+    ) -> Result<Vec<TeamMessage>, RuntimeError> {
+        let mut state = self.writer_lock()?;
+        let key = path_key(dir);
+        let mut out = Vec::new();
+        for entry in &mut state.team.inbox {
+            if entry.team_dir == key
+                && entry.recipient == name
+                && entry.delivery_state == DeliveryState::Pending
+            {
+                entry.delivery_state = DeliveryState::Inflight;
+                entry.delivery_key = claim.map(str::to_owned);
+                out.push(entry.message.clone());
+            }
+        }
+        Ok(out)
+    }
+    pub(in crate::runtime) fn settle_messages(
+        &self,
+        dir: &Path,
+        name: &str,
+        claim: Option<&str>,
+        to: DeliveryState,
+    ) -> Result<(), RuntimeError> {
+        self.writer_lock()?.team.settle(dir, name, claim, to);
+        Ok(())
     }
 }
 
@@ -88,38 +131,29 @@ impl TeamStore for VolatileRuntimeStore {
         team_dir: &Path,
         agent_name: &str,
     ) -> Result<Vec<TeamMessage>, RuntimeError> {
-        let mut state = self.lock();
-        let key = path_key(team_dir);
-        let mut out = Vec::new();
-        for entry in state.team.inbox.iter_mut() {
-            if entry.team_dir == key
-                && entry.recipient == agent_name
-                && entry.delivery_state == DeliveryState::Pending
-            {
-                entry.delivery_state = DeliveryState::Inflight;
-                out.push(entry.message.clone());
-            }
-        }
-        Ok(out)
+        self.take_messages(
+            team_dir,
+            agent_name,
+            self.writer.as_ref().map(|c| c.key.as_str()),
+        )
     }
 
     fn ack_team_inbox(&self, team_dir: &Path, agent_name: &str) -> Result<(), RuntimeError> {
-        let mut state = self.lock();
-        let key = path_key(team_dir);
-        for entry in state.team.inbox.iter_mut() {
-            if entry.team_dir == key
-                && entry.recipient == agent_name
-                && entry.delivery_state == DeliveryState::Inflight
-            {
-                entry.delivery_state = DeliveryState::Acked;
-            }
-        }
-        Ok(())
+        self.settle_messages(
+            team_dir,
+            agent_name,
+            self.writer.as_ref().map(|c| c.key.as_str()),
+            DeliveryState::Acked,
+        )
     }
 
     fn requeue_team_inbox(&self, team_dir: &Path, agent_name: &str) -> Result<(), RuntimeError> {
-        self.lock().team.recover(team_dir, agent_name);
-        Ok(())
+        self.settle_messages(
+            team_dir,
+            agent_name,
+            self.writer.as_ref().map(|c| c.key.as_str()),
+            DeliveryState::Pending,
+        )
     }
 
     fn append_team_message(
@@ -133,6 +167,7 @@ impl TeamStore for VolatileRuntimeStore {
             recipient: recipient.to_string(),
             message: message.clone(),
             delivery_state: DeliveryState::Pending,
+            delivery_key: None,
         });
         Ok(())
     }

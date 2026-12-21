@@ -95,58 +95,45 @@ impl TeamStore for SqliteRuntimeStore {
         team_dir: &Path,
         agent_name: &str,
     ) -> Result<Vec<TeamMessage>, RuntimeError> {
-        let mut conn = self.open()?;
-        let tx = conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(sqlite_error)?;
-        let team_key = Self::team_key(team_dir);
-        let ids_and_payloads = {
+        let key = Self::team_key(team_dir);
+        self.write(|tx| {
             let mut stmt = tx
                 .prepare(
-                    "SELECT id, payload_json FROM team_inbox WHERE team_dir = ?1 AND recipient = ?2 AND delivery_state = ?3 ORDER BY created_at, id",
+                    "SELECT payload_json FROM team_inbox
+                 WHERE team_dir=?1 AND recipient=?2 AND delivery_state=?3 ORDER BY created_at,id",
                 )
                 .map_err(sqlite_error)?;
-            stmt.query_map(params![team_key, agent_name, DELIVERY_PENDING], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })
-            .map_err(sqlite_error)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(sqlite_error)?
-        };
-
-        for (id, _) in &ids_and_payloads {
-            tx.execute(
-                "UPDATE team_inbox SET delivery_state = ?2 WHERE id = ?1",
-                params![id, DELIVERY_INFLIGHT],
-            )
-            .map_err(sqlite_error)?;
-        }
-        tx.commit().map_err(sqlite_error)?;
-
-        ids_and_payloads
-            .into_iter()
-            .map(|(_, payload)| from_json(&payload))
-            .collect()
+            let messages = stmt
+                .query_map(params![key, agent_name, DELIVERY_PENDING], |row| {
+                    row.get::<_, String>(0)
+                })
+                .map_err(sqlite_error)?
+                .map(|r| from_json(&r.map_err(sqlite_error)?))
+                .collect::<Result<Vec<_>, _>>()?;
+            if !messages.is_empty() {
+                tx.execute(
+                    "UPDATE team_inbox SET delivery_state=?4, delivery_key=?5
+                     WHERE team_dir=?1 AND recipient=?2 AND delivery_state=?3",
+                    params![
+                        key,
+                        agent_name,
+                        DELIVERY_PENDING,
+                        DELIVERY_INFLIGHT,
+                        self.delivery_key()
+                    ],
+                )
+                .map_err(sqlite_error)?;
+            }
+            Ok(messages)
+        })
     }
 
     fn ack_team_inbox(&self, team_dir: &Path, agent_name: &str) -> Result<(), RuntimeError> {
-        let conn = self.open()?;
-        conn.execute(
-            "UPDATE team_inbox SET delivery_state = ?3 WHERE team_dir = ?1 AND recipient = ?2 AND delivery_state = ?4",
-            params![Self::team_key(team_dir), agent_name, DELIVERY_ACKED, DELIVERY_INFLIGHT],
-        )
-        .map_err(sqlite_error)?;
-        Ok(())
+        self.finish_delivery(team_dir, agent_name, DELIVERY_ACKED)
     }
 
     fn requeue_team_inbox(&self, team_dir: &Path, agent_name: &str) -> Result<(), RuntimeError> {
-        let conn = self.open()?;
-        conn.execute(
-            "UPDATE team_inbox SET delivery_state = ?3 WHERE team_dir = ?1 AND recipient = ?2 AND delivery_state = ?4",
-            params![Self::team_key(team_dir), agent_name, DELIVERY_PENDING, DELIVERY_INFLIGHT],
-        )
-        .map_err(sqlite_error)?;
-        Ok(())
+        self.finish_delivery(team_dir, agent_name, DELIVERY_PENDING)
     }
 
     fn append_team_message(
@@ -438,6 +425,28 @@ impl SqliteRuntimeStore {
         self.path.as_path()
     }
 
+    fn delivery_key(&self) -> Option<&str> {
+        self.writer.as_ref().map(|writer| writer.key.as_str())
+    }
+
+    fn finish_delivery(&self, dir: &Path, recipient: &str, state: i64) -> Result<(), RuntimeError> {
+        self.write(|tx| {
+            tx.execute(
+                "UPDATE team_inbox SET delivery_state=?3, delivery_key=NULL
+                 WHERE team_dir=?1 AND recipient=?2 AND delivery_state=?4 AND delivery_key IS ?5",
+                params![
+                    Self::team_key(dir),
+                    recipient,
+                    state,
+                    DELIVERY_INFLIGHT,
+                    self.delivery_key()
+                ],
+            )
+            .map_err(sqlite_error)?;
+            Ok(())
+        })
+    }
+
     pub(super) fn for_writer(&self, key: &str, owner: &str) -> Self {
         Self {
             writer: Some(super::store::WriteClaim::new(key, owner)),
@@ -566,6 +575,7 @@ impl SqliteRuntimeStore {
                 recipient TEXT NOT NULL,
                 payload_json TEXT NOT NULL,
                 delivery_state INTEGER NOT NULL,
+                delivery_key TEXT,
                 created_at INTEGER NOT NULL
             );
             CREATE TABLE IF NOT EXISTS team_requests (
@@ -627,6 +637,30 @@ impl SqliteRuntimeStore {
             "#,
         )
         .map_err(sqlite_error)?;
+        // Legacy rows have no claimant. Serialize the migration with
+        // other openers and recheck after taking the write lock.
+        if !conn
+            .column_exists(None, "team_inbox", "delivery_key")
+            .map_err(sqlite_error)?
+        {
+            let tx = rusqlite::Transaction::new_unchecked(conn, TransactionBehavior::Immediate)
+                .map_err(sqlite_error)?;
+            // column_exists can return the connection's old schema if
+            // another opener just migrated. Force a read in this transaction.
+            let migrated: bool = tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM pragma_table_info('team_inbox')
+                 WHERE name = 'delivery_key')",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(sqlite_error)?;
+            if !migrated {
+                tx.execute_batch("ALTER TABLE team_inbox ADD COLUMN delivery_key TEXT;")
+                    .map_err(sqlite_error)?;
+            }
+            tx.commit().map_err(sqlite_error)?;
+        }
         self.migrate_background_jobs_schema(conn)?;
         self.migrate_permission_rules_schema(conn)
     }

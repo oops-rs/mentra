@@ -303,13 +303,14 @@ impl TeamManager {
 
     pub(crate) fn read_inbox(
         &self,
+        writer: &dyn super::TeamStore,
         team_dir: &Path,
         agent_name: &str,
     ) -> Result<Vec<TeamMessage>, RuntimeError> {
         let (messages, notification) = {
             let mut state = self.inner.state.lock().expect("team manager poisoned");
             let team = ensure_team_state(&self.inner.store, &mut state, team_dir)?;
-            let messages = self.inner.store.read_team_inbox(team_dir, agent_name)?;
+            let messages = writer.read_team_inbox(team_dir, agent_name)?;
             team.unread_counts.insert(agent_name.to_string(), 0);
             (messages, inbox_notification(team, agent_name))
         };
@@ -327,13 +328,14 @@ impl TeamManager {
 
     pub(crate) fn requeue_messages(
         &self,
+        writer: &dyn super::TeamStore,
         team_dir: &Path,
         agent_name: &str,
     ) -> Result<(), RuntimeError> {
         let notification = {
             let mut state = self.inner.state.lock().expect("team manager poisoned");
             let team = ensure_team_state(&self.inner.store, &mut state, team_dir)?;
-            self.inner.store.requeue_team_inbox(team_dir, agent_name)?;
+            writer.requeue_team_inbox(team_dir, agent_name)?;
             team.unread_counts.insert(
                 agent_name.to_string(),
                 self.inner.store.unread_team_count(team_dir, agent_name)?,
@@ -346,13 +348,14 @@ impl TeamManager {
 
     pub(crate) fn acknowledge_messages(
         &self,
+        writer: &dyn super::TeamStore,
         team_dir: &Path,
         agent_name: &str,
     ) -> Result<(), RuntimeError> {
         let notification = {
             let mut state = self.inner.state.lock().expect("team manager poisoned");
             let team = ensure_team_state(&self.inner.store, &mut state, team_dir)?;
-            self.inner.store.ack_team_inbox(team_dir, agent_name)?;
+            writer.ack_team_inbox(team_dir, agent_name)?;
             team.unread_counts.insert(
                 agent_name.to_string(),
                 self.inner.store.unread_team_count(team_dir, agent_name)?,

@@ -44,16 +44,16 @@ fn recover_deliveries(
     report: &mut AgentRecovery,
 ) -> Result<(), RuntimeError> {
     let id = &record.id;
-    // A team mailbox is keyed by directory and recipient. An actively
-    // leased namesake can still own its deliveries.
+    // The mailbox address is shared. New deliveries remember the exact
+    // consumer. For legacy rows, defer while any namesake is active.
     report.requeued_messages = tx
         .execute(
-            "UPDATE team_inbox SET delivery_state = ?1
+            "UPDATE team_inbox SET delivery_state = ?1, delivery_key=NULL
          WHERE delivery_state = ?2 AND team_dir = ?3 AND recipient = ?4
-           AND NOT EXISTS (
+           AND (delivery_key = 'agent:' || ?5 OR (delivery_key IS NULL AND NOT EXISTS (
              SELECT 1 FROM agents AS a JOIN leases AS l ON l.key='agent:' || a.id
              WHERE a.team_dir=?3 AND a.name=?4 AND a.id<>?5 AND l.expires_at>?6
-           )",
+           )))",
             params![
                 DELIVERY_PENDING,
                 DELIVERY_INFLIGHT,

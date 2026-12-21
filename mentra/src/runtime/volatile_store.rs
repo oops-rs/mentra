@@ -71,7 +71,7 @@ fn path_key(path: &Path) -> String {
 /// `Inflight` while a round is actively reading it, and ends `Acked` (or is
 /// requeued back to `Pending` when the run that read it fails).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum DeliveryState {
+pub(super) enum DeliveryState {
     Pending,
     Inflight,
     Acked,
@@ -106,6 +106,22 @@ struct VolatileState {
     fail_next_agent_record_save: bool,
     #[cfg(test)]
     initializations: usize,
+}
+
+impl VolatileState {
+    fn recover_deliveries(
+        &mut self,
+        record: &PersistedAgentRecord,
+        report: &mut super::AgentRecovery,
+    ) {
+        self.background.recover(&record.id, report);
+        report.requeued_messages = self.team.settle(
+            &record.config.team.team_dir,
+            &record.name,
+            Some(&format!("agent:{}", record.id)),
+            DeliveryState::Pending,
+        );
+    }
 }
 
 /// An in-memory [`RuntimeStore`](super::RuntimeStore) that leaves no durable
@@ -155,10 +171,7 @@ impl VolatileRuntimeStore {
         report: &mut super::AgentRecovery,
     ) {
         let mut state = self.lock();
-        state.background.recover(&record.id, report);
-        report.requeued_messages = state
-            .team
-            .recover(&record.config.team.team_dir, &record.name);
+        state.recover_deliveries(record, report);
     }
 
     fn writer_lock(&self) -> Result<MutexGuard<'_, VolatileState>, RuntimeError> {
@@ -220,19 +233,7 @@ impl AgentStore for VolatileRuntimeStore {
         if report.journal_repaired {
             state.agent_memory.insert(id.clone(), memory.clone());
         }
-        state.background.recover(id, report);
-        // Two live conversations can use the same team name and directory.
-        // Never take the inbox away from the other consumer.
-        if !state.agents.values().any(|a| {
-            a.id != *id
-                && a.name == record.name
-                && a.config.team.team_dir == record.config.team.team_dir
-                && state.leases.contains_key(&format!("agent:{}", a.id))
-        }) {
-            report.requeued_messages = state
-                .team
-                .recover(&record.config.team.team_dir, &record.name);
-        }
+        state.recover_deliveries(record, report);
         Ok(())
     }
 

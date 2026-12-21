@@ -26,7 +26,7 @@ fn seed(store: &dyn RuntimeStore, agent: &crate::Agent) {
             &TeamMessage::message("parent".into(), "pending".into()),
         )
         .unwrap();
-    assert_eq!(store.read_team_inbox(dir, agent.name()).unwrap().len(), 1);
+    assert_eq!(agent.read_team_inbox().unwrap().len(), 1);
     assert_eq!(store.unread_team_count(dir, agent.name()).unwrap(), 0);
 }
 
@@ -100,6 +100,42 @@ fn exercise<S: RuntimeStore + Clone + 'static>(store: S) {
     assert_eq!(report.interrupted_tasks, 0);
     assert!(!observer.runtime().recover_agent(&id).unwrap().changed());
     assert_eq!(store.drain_background_notifications(&id).unwrap().len(), 1);
+
+    // The address can be shared. Only the delivery this actor took can
+    // become eligible again after it exits.
+    let peer = observer
+        .runtime()
+        .spawn_with_config(a.name(), observer.model(), a.config().clone())
+        .unwrap();
+    store
+        .append_team_message(
+            &team_dir,
+            a.name(),
+            &TeamMessage::message("peer".into(), "second".into()),
+        )
+        .unwrap();
+    assert_eq!(peer.read_team_inbox().unwrap()[0].content, "second");
+    let peer_id = peer.id().to_owned();
+    drop(peer);
+    assert_eq!(
+        first
+            .runtime()
+            .recover_agent(&peer_id)
+            .unwrap()
+            .requeued_messages,
+        1
+    );
+    let redelivered = a.read_team_inbox().unwrap();
+    assert_eq!(redelivered.len(), 1);
+    assert_eq!(redelivered[0].content, "second");
+    assert_eq!(
+        first
+            .runtime()
+            .recover_agent(&peer_id)
+            .unwrap()
+            .requeued_messages,
+        0
+    );
 }
 
 #[cfg(feature = "store-sqlite")]
@@ -189,4 +225,60 @@ fn initialization_failure_cannot_be_reported_as_success() {
         .build();
     assert!(matches!(result, Err(super::RuntimeError::Store(_))));
     std::fs::remove_file(root).unwrap();
+}
+
+#[cfg(feature = "store-sqlite")]
+#[test]
+fn legacy_inflight_rows_wait_for_the_last_live_namesake() {
+    use crate::team::TeamStore;
+    let root = std::env::temp_dir().join(format!("mentra-old-inbox-{}", crate::EntryId::new()));
+    let store = crate::runtime::SqliteRuntimeStore::new(root.join("db"));
+    let first = MockRuntime::builder()
+        .with_store(store.clone())
+        .build()
+        .unwrap();
+    let live = first.runtime().spawn("shared", first.model()).unwrap();
+    let old = first
+        .runtime()
+        .spawn_with_config("shared", first.model(), live.config().clone())
+        .unwrap();
+    let id = old.id().to_owned();
+    let team = old.config().team.team_dir.clone();
+    seed(&store, &old);
+    drop(old);
+    let db = rusqlite::Connection::open(store.path()).unwrap();
+    db.execute_batch("ALTER TABLE team_inbox DROP COLUMN delivery_key;")
+        .unwrap();
+    drop(db);
+    let observer = MockRuntime::builder()
+        .with_store(store.clone())
+        .build()
+        .unwrap();
+    let db = rusqlite::Connection::open(store.path()).unwrap();
+    assert!(
+        db.column_exists(None, "team_inbox", "delivery_key")
+            .unwrap()
+    );
+    assert_eq!(
+        observer
+            .runtime()
+            .recover_agent(&id)
+            .unwrap()
+            .requeued_messages,
+        0
+    );
+    assert_eq!(store.unread_team_count(&team, "shared").unwrap(), 0);
+    drop(live);
+    assert_eq!(
+        observer
+            .runtime()
+            .recover_agent(&id)
+            .unwrap()
+            .requeued_messages,
+        1
+    );
+    assert_eq!(store.unread_team_count(&team, "shared").unwrap(), 1);
+    assert!(!observer.runtime().recover_agent(&id).unwrap().changed());
+    drop(db);
+    std::fs::remove_dir_all(root).unwrap();
 }

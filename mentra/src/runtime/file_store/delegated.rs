@@ -3,6 +3,7 @@
 //! jobs run through the embedded volatile mechanism; audit events are
 //! accepted and discarded; long-term memory is refused by name.
 
+use super::super::volatile_store::DeliveryState;
 use std::path::Path;
 
 use crate::{
@@ -69,15 +70,32 @@ impl TeamStore for FileRuntimeStore {
         team_dir: &Path,
         agent_name: &str,
     ) -> Result<Vec<TeamMessage>, RuntimeError> {
-        self.volatile.read_team_inbox(team_dir, agent_name)
+        self.check_writer()?;
+        self.volatile.take_messages(
+            team_dir,
+            agent_name,
+            self.writer.as_ref().map(|c| c.key.as_str()),
+        )
     }
 
     fn ack_team_inbox(&self, team_dir: &Path, agent_name: &str) -> Result<(), RuntimeError> {
-        self.volatile.ack_team_inbox(team_dir, agent_name)
+        self.check_writer()?;
+        self.volatile.settle_messages(
+            team_dir,
+            agent_name,
+            self.writer.as_ref().map(|c| c.key.as_str()),
+            DeliveryState::Acked,
+        )
     }
 
     fn requeue_team_inbox(&self, team_dir: &Path, agent_name: &str) -> Result<(), RuntimeError> {
-        self.volatile.requeue_team_inbox(team_dir, agent_name)
+        self.check_writer()?;
+        self.volatile.settle_messages(
+            team_dir,
+            agent_name,
+            self.writer.as_ref().map(|c| c.key.as_str()),
+            DeliveryState::Pending,
+        )
     }
 
     fn append_team_message(

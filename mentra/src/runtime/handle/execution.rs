@@ -207,7 +207,9 @@ impl RuntimeHandle {
         team_dir: &Path,
         agent_name: &str,
     ) -> Result<Vec<TeamMessage>, RuntimeError> {
-        self.collaboration.team.read_inbox(team_dir, agent_name)
+        self.collaboration
+            .team
+            .read_inbox(self.store().as_ref(), team_dir, agent_name)
     }
 
     pub fn requeue_team_messages(
@@ -217,7 +219,7 @@ impl RuntimeHandle {
     ) -> Result<(), RuntimeError> {
         self.collaboration
             .team
-            .requeue_messages(team_dir, agent_name)
+            .requeue_messages(self.store().as_ref(), team_dir, agent_name)
     }
 
     pub fn acknowledge_team_messages(
@@ -227,7 +229,7 @@ impl RuntimeHandle {
     ) -> Result<(), RuntimeError> {
         self.collaboration
             .team
-            .acknowledge_messages(team_dir, agent_name)
+            .acknowledge_messages(self.store().as_ref(), team_dir, agent_name)
     }
 
     pub fn create_team_request(
