@@ -58,7 +58,9 @@ async-trait = "0.1.89"
 futures-util = { version = "0.3.31", default-features = false, features = ["std"] }
 base64 = { version = "0.22.1", optional = true }
 directories = "6.0.0"
-rusqlite = { version = "0.39", features = ["bundled"], optional = true }
+# The stores use prepare() on short-lived connections. Only prepare_cached()
+# needs rusqlite's default statement cache.
+rusqlite = { version = "0.39", default-features = false, features = ["bundled"], optional = true }
 thiserror = "2.0.18"
 # Advisory OS file locks for the file store's agent leases: flock/LockFileEx
 # released automatically when the holding process dies, which is exactly the
