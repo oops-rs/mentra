@@ -186,21 +186,11 @@ impl RuntimeHandle {
     }
 
     pub(crate) fn with_provider_registry(
-        &self,
+        mut self,
         provider_registry: Arc<RwLock<ProviderRegistry>>,
     ) -> Self {
-        Self {
-            execution: self.execution.clone(),
-            persistence: self.persistence.clone(),
-            collaboration: self.collaboration.clone(),
-            tooling: self.tooling.clone(),
-            runtime_intrinsics_enabled: self.runtime_intrinsics_enabled,
-            tool_audience: self.tool_audience.clone(),
-            persisted_runtime_identifier: self.persisted_runtime_identifier.clone(),
-            lease: self.lease.clone(),
-            agent_contexts: self.agent_contexts.clone(),
-            provider_registry,
-        }
+        self.provider_registry = provider_registry;
+        self
     }
 }
 

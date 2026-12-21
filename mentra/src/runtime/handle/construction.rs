@@ -45,15 +45,16 @@ impl BackgroundHookSink for RuntimeBackgroundHookSink {
     }
 }
 
-fn background_hook_sink(
-    store: Arc<dyn RuntimeStore>,
-    hooks: RuntimeHooks,
-) -> Arc<dyn BackgroundHookSink> {
-    Arc::new(RuntimeBackgroundHookSink { store, hooks })
-}
-
-fn share_tooling_services(tooling: &ToolingServices) -> ToolingServices {
-    tooling.clone()
+fn background_tasks(
+    store: &Arc<dyn RuntimeStore>,
+    executor: &Arc<dyn RuntimeExecutor>,
+    hooks: &RuntimeHooks,
+) -> BackgroundTaskManager {
+    let sink = RuntimeBackgroundHookSink {
+        store: store.clone(),
+        hooks: hooks.clone(),
+    };
+    BackgroundTaskManager::new(store.clone(), executor.clone(), Arc::new(sink))
 }
 
 impl RuntimeHandle {
@@ -98,11 +99,7 @@ impl RuntimeHandle {
                 compaction,
             },
             collaboration: CollaborationServices {
-                background_tasks: BackgroundTaskManager::new(
-                    store.clone(),
-                    executor,
-                    background_hook_sink(store.clone(), hooks),
-                ),
+                background_tasks: background_tasks(&store, &executor, &hooks),
                 deferred: crate::agent::DeferredQueue::default(),
                 team: TeamManager::new(store),
                 teammate_host: TeammateHost::new().expect("teammate host"),
@@ -121,364 +118,81 @@ impl RuntimeHandle {
         }
     }
 
-    /// Returns a handle backed by `store` instead of this one's.
-    ///
-    /// Initialization waits for the build boundary.
+    /// Set up only services which capture this store and its event sink.
+    /// A session gets its own hook bridge and per-agent execution contexts,
+    /// while the runtime's tool registrations stay live across sessions.
+    fn bind_session_services(&mut self) {
+        let store = &self.persistence.store;
+        let hooks = &self.execution.hooks;
+        self.persistence.memory = Arc::new(MemoryEngine::new(store.clone(), hooks.clone()));
+        self.collaboration.background_tasks =
+            background_tasks(store, &self.execution.executor, hooks);
+        self.agent_contexts = Arc::default();
+    }
+
     pub fn rebind_store(&self, store: Arc<dyn RuntimeStore>) -> Self {
-        Self {
-            execution: self.execution.clone(),
-            persistence: PersistenceServices {
-                store: store.clone(),
-                memory: Arc::new(MemoryEngine::new(
-                    store.clone(),
-                    self.execution.hooks.clone(),
-                )),
-                compaction: self.persistence.compaction.clone(),
-            },
-            collaboration: CollaborationServices {
-                background_tasks: BackgroundTaskManager::new(
-                    store.clone(),
-                    self.execution.executor.clone(),
-                    background_hook_sink(store.clone(), self.execution.hooks.clone()),
-                ),
-                deferred: self.collaboration.deferred.clone(),
-                team: TeamManager::new(store),
-                teammate_host: self.collaboration.teammate_host.clone(),
-            },
-            tooling: share_tooling_services(&self.tooling),
-            runtime_intrinsics_enabled: self.runtime_intrinsics_enabled,
-            tool_audience: self.tool_audience.clone(),
-            persisted_runtime_identifier: self.persisted_runtime_identifier.clone(),
-            lease: None,
-            agent_contexts: Arc::new(RwLock::new(HashMap::new())),
-            provider_registry: self.provider_registry.clone(),
-        }
+        let mut handle = self.clone();
+        handle.lease = None;
+        handle.collaboration.team = TeamManager::new(store.clone());
+        handle.persistence.store = store;
+        handle.bind_session_services();
+        handle
     }
 
     pub fn with_executor(&self, executor: Arc<dyn RuntimeExecutor>) -> Self {
-        Self {
-            execution: ExecutionServices {
-                executor: executor.clone(),
-                policy: self.execution.policy.clone(),
-                tool_authorizer: self.execution.tool_authorizer.clone(),
-                hooks: self.execution.hooks.clone(),
-                pre_hooks: self.execution.pre_hooks.clone(),
-                post_hooks: self.execution.post_hooks.clone(),
-                execution_hooks: self.execution.execution_hooks.clone(),
-            },
-            persistence: PersistenceServices {
-                store: self.persistence.store.clone(),
-                memory: Arc::new(MemoryEngine::new(
-                    self.persistence.store.clone(),
-                    self.execution.hooks.clone(),
-                )),
-                compaction: self.persistence.compaction.clone(),
-            },
-            collaboration: CollaborationServices {
-                background_tasks: BackgroundTaskManager::new(
-                    self.persistence.store.clone(),
-                    executor,
-                    background_hook_sink(
-                        self.persistence.store.clone(),
-                        self.execution.hooks.clone(),
-                    ),
-                ),
-                deferred: self.collaboration.deferred.clone(),
-                team: self.collaboration.team.clone(),
-                teammate_host: self.collaboration.teammate_host.clone(),
-            },
-            tooling: share_tooling_services(&self.tooling),
-            runtime_intrinsics_enabled: self.runtime_intrinsics_enabled,
-            tool_audience: self.tool_audience.clone(),
-            persisted_runtime_identifier: self.persisted_runtime_identifier.clone(),
-            lease: None,
-            agent_contexts: Arc::new(RwLock::new(HashMap::new())),
-            provider_registry: self.provider_registry.clone(),
-        }
-    }
-
-    pub fn with_policy(&self, policy: RuntimePolicy) -> Self {
-        Self {
-            execution: ExecutionServices {
-                executor: self.execution.executor.clone(),
-                policy: Arc::new(policy),
-                tool_authorizer: self.execution.tool_authorizer.clone(),
-                hooks: self.execution.hooks.clone(),
-                pre_hooks: self.execution.pre_hooks.clone(),
-                post_hooks: self.execution.post_hooks.clone(),
-                execution_hooks: self.execution.execution_hooks.clone(),
-            },
-            persistence: PersistenceServices {
-                store: self.persistence.store.clone(),
-                memory: Arc::new(MemoryEngine::new(
-                    self.persistence.store.clone(),
-                    self.execution.hooks.clone(),
-                )),
-                compaction: self.persistence.compaction.clone(),
-            },
-            collaboration: CollaborationServices {
-                background_tasks: BackgroundTaskManager::new(
-                    self.persistence.store.clone(),
-                    self.execution.executor.clone(),
-                    background_hook_sink(
-                        self.persistence.store.clone(),
-                        self.execution.hooks.clone(),
-                    ),
-                ),
-                deferred: self.collaboration.deferred.clone(),
-                team: self.collaboration.team.clone(),
-                teammate_host: self.collaboration.teammate_host.clone(),
-            },
-            tooling: share_tooling_services(&self.tooling),
-            runtime_intrinsics_enabled: self.runtime_intrinsics_enabled,
-            tool_audience: self.tool_audience.clone(),
-            persisted_runtime_identifier: self.persisted_runtime_identifier.clone(),
-            lease: None,
-            agent_contexts: Arc::new(RwLock::new(HashMap::new())),
-            provider_registry: self.provider_registry.clone(),
-        }
+        let mut handle = self.clone();
+        handle.collaboration.background_tasks =
+            background_tasks(&self.persistence.store, &executor, &self.execution.hooks);
+        handle.execution.executor = executor;
+        handle
     }
 
     pub fn with_hooks(&self, hooks: RuntimeHooks) -> Self {
-        Self {
-            execution: ExecutionServices {
-                executor: self.execution.executor.clone(),
-                policy: self.execution.policy.clone(),
-                tool_authorizer: self.execution.tool_authorizer.clone(),
-                hooks: hooks.clone(),
-                pre_hooks: self.execution.pre_hooks.clone(),
-                post_hooks: self.execution.post_hooks.clone(),
-                execution_hooks: self.execution.execution_hooks.clone(),
-            },
-            persistence: PersistenceServices {
-                store: self.persistence.store.clone(),
-                memory: Arc::new(MemoryEngine::new(
-                    self.persistence.store.clone(),
-                    hooks.clone(),
-                )),
-                compaction: self.persistence.compaction.clone(),
-            },
-            collaboration: CollaborationServices {
-                background_tasks: BackgroundTaskManager::new(
-                    self.persistence.store.clone(),
-                    self.execution.executor.clone(),
-                    background_hook_sink(self.persistence.store.clone(), hooks),
-                ),
-                deferred: self.collaboration.deferred.clone(),
-                team: self.collaboration.team.clone(),
-                teammate_host: self.collaboration.teammate_host.clone(),
-            },
-            tooling: share_tooling_services(&self.tooling),
-            runtime_intrinsics_enabled: self.runtime_intrinsics_enabled,
-            tool_audience: self.tool_audience.clone(),
-            persisted_runtime_identifier: self.persisted_runtime_identifier.clone(),
-            lease: None,
-            agent_contexts: Arc::new(RwLock::new(HashMap::new())),
-            provider_registry: self.provider_registry.clone(),
-        }
-    }
-
-    pub fn with_post_hooks(&self, post_hooks: PostExecutionHooks) -> Self {
-        Self {
-            execution: ExecutionServices {
-                executor: self.execution.executor.clone(),
-                policy: self.execution.policy.clone(),
-                tool_authorizer: self.execution.tool_authorizer.clone(),
-                hooks: self.execution.hooks.clone(),
-                pre_hooks: self.execution.pre_hooks.clone(),
-                post_hooks,
-                execution_hooks: self.execution.execution_hooks.clone(),
-            },
-            persistence: PersistenceServices {
-                store: self.persistence.store.clone(),
-                memory: Arc::new(MemoryEngine::new(
-                    self.persistence.store.clone(),
-                    self.execution.hooks.clone(),
-                )),
-                compaction: self.persistence.compaction.clone(),
-            },
-            collaboration: CollaborationServices {
-                background_tasks: BackgroundTaskManager::new(
-                    self.persistence.store.clone(),
-                    self.execution.executor.clone(),
-                    background_hook_sink(
-                        self.persistence.store.clone(),
-                        self.execution.hooks.clone(),
-                    ),
-                ),
-                deferred: self.collaboration.deferred.clone(),
-                team: self.collaboration.team.clone(),
-                teammate_host: self.collaboration.teammate_host.clone(),
-            },
-            tooling: share_tooling_services(&self.tooling),
-            runtime_intrinsics_enabled: self.runtime_intrinsics_enabled,
-            tool_audience: self.tool_audience.clone(),
-            persisted_runtime_identifier: self.persisted_runtime_identifier.clone(),
-            lease: None,
-            agent_contexts: Arc::new(RwLock::new(HashMap::new())),
-            provider_registry: self.provider_registry.clone(),
-        }
-    }
-
-    pub fn with_pre_hooks(&self, pre_hooks: PreExecutionHooks) -> Self {
-        Self {
-            execution: ExecutionServices {
-                executor: self.execution.executor.clone(),
-                policy: self.execution.policy.clone(),
-                tool_authorizer: self.execution.tool_authorizer.clone(),
-                hooks: self.execution.hooks.clone(),
-                pre_hooks,
-                post_hooks: self.execution.post_hooks.clone(),
-                execution_hooks: self.execution.execution_hooks.clone(),
-            },
-            persistence: PersistenceServices {
-                store: self.persistence.store.clone(),
-                memory: Arc::new(MemoryEngine::new(
-                    self.persistence.store.clone(),
-                    self.execution.hooks.clone(),
-                )),
-                compaction: self.persistence.compaction.clone(),
-            },
-            collaboration: CollaborationServices {
-                background_tasks: BackgroundTaskManager::new(
-                    self.persistence.store.clone(),
-                    self.execution.executor.clone(),
-                    background_hook_sink(
-                        self.persistence.store.clone(),
-                        self.execution.hooks.clone(),
-                    ),
-                ),
-                deferred: self.collaboration.deferred.clone(),
-                team: self.collaboration.team.clone(),
-                teammate_host: self.collaboration.teammate_host.clone(),
-            },
-            tooling: share_tooling_services(&self.tooling),
-            runtime_intrinsics_enabled: self.runtime_intrinsics_enabled,
-            tool_audience: self.tool_audience.clone(),
-            persisted_runtime_identifier: self.persisted_runtime_identifier.clone(),
-            lease: None,
-            agent_contexts: Arc::new(RwLock::new(HashMap::new())),
-            provider_registry: self.provider_registry.clone(),
-        }
-    }
-
-    pub fn with_execution_hooks(&self, execution_hooks: ExecutionHooks) -> Self {
         let mut handle = self.clone();
-        handle.execution.execution_hooks = execution_hooks;
+        handle.execution.hooks = hooks;
+        handle.bind_session_services();
         handle
     }
 
     pub fn with_runtime_identifier(&self, runtime_identifier: impl Into<Arc<str>>) -> Self {
-        Self {
-            execution: self.execution.clone(),
-            persistence: PersistenceServices {
-                store: self.persistence.store.clone(),
-                memory: Arc::new(MemoryEngine::new(
-                    self.persistence.store.clone(),
-                    self.execution.hooks.clone(),
-                )),
-                compaction: self.persistence.compaction.clone(),
-            },
-            collaboration: CollaborationServices {
-                background_tasks: BackgroundTaskManager::new(
-                    self.persistence.store.clone(),
-                    self.execution.executor.clone(),
-                    background_hook_sink(
-                        self.persistence.store.clone(),
-                        self.execution.hooks.clone(),
-                    ),
-                ),
-                deferred: self.collaboration.deferred.clone(),
-                team: self.collaboration.team.clone(),
-                teammate_host: self.collaboration.teammate_host.clone(),
-            },
-            tooling: share_tooling_services(&self.tooling),
-            runtime_intrinsics_enabled: self.runtime_intrinsics_enabled,
-            tool_audience: self.tool_audience.clone(),
-            persisted_runtime_identifier: runtime_identifier.into(),
-            lease: None,
-            agent_contexts: Arc::new(RwLock::new(HashMap::new())),
-            provider_registry: self.provider_registry.clone(),
-        }
+        self.clone()
+            .rebind_persisted_runtime_identifier(runtime_identifier)
     }
 
-    pub fn with_tool_authorizer(&self, tool_authorizer: Arc<dyn ToolAuthorizer>) -> Self {
-        Self {
-            execution: ExecutionServices {
-                executor: self.execution.executor.clone(),
-                policy: self.execution.policy.clone(),
-                tool_authorizer: Some(tool_authorizer),
-                hooks: self.execution.hooks.clone(),
-                pre_hooks: self.execution.pre_hooks.clone(),
-                post_hooks: self.execution.post_hooks.clone(),
-                execution_hooks: self.execution.execution_hooks.clone(),
-            },
-            persistence: PersistenceServices {
-                store: self.persistence.store.clone(),
-                memory: Arc::new(MemoryEngine::new(
-                    self.persistence.store.clone(),
-                    self.execution.hooks.clone(),
-                )),
-                compaction: self.persistence.compaction.clone(),
-            },
-            collaboration: CollaborationServices {
-                background_tasks: BackgroundTaskManager::new(
-                    self.persistence.store.clone(),
-                    self.execution.executor.clone(),
-                    background_hook_sink(
-                        self.persistence.store.clone(),
-                        self.execution.hooks.clone(),
-                    ),
-                ),
-                deferred: self.collaboration.deferred.clone(),
-                team: self.collaboration.team.clone(),
-                teammate_host: self.collaboration.teammate_host.clone(),
-            },
-            tooling: share_tooling_services(&self.tooling),
-            runtime_intrinsics_enabled: self.runtime_intrinsics_enabled,
-            tool_audience: self.tool_audience.clone(),
-            persisted_runtime_identifier: self.persisted_runtime_identifier.clone(),
-            lease: None,
-            agent_contexts: Arc::new(RwLock::new(HashMap::new())),
-            provider_registry: self.provider_registry.clone(),
-        }
+    pub fn with_policy(&self, policy: RuntimePolicy) -> Self {
+        let mut handle = self.clone();
+        handle.execution.policy = Arc::new(policy);
+        handle
     }
 
-    pub fn with_compaction_engine(
-        &self,
-        compaction: Arc<dyn crate::compaction::CompactionEngine>,
-    ) -> Self {
-        Self {
-            execution: self.execution.clone(),
-            persistence: PersistenceServices {
-                store: self.persistence.store.clone(),
-                memory: Arc::new(MemoryEngine::new(
-                    self.persistence.store.clone(),
-                    self.execution.hooks.clone(),
-                )),
-                compaction,
-            },
-            collaboration: CollaborationServices {
-                background_tasks: BackgroundTaskManager::new(
-                    self.persistence.store.clone(),
-                    self.execution.executor.clone(),
-                    background_hook_sink(
-                        self.persistence.store.clone(),
-                        self.execution.hooks.clone(),
-                    ),
-                ),
-                deferred: self.collaboration.deferred.clone(),
-                team: self.collaboration.team.clone(),
-                teammate_host: self.collaboration.teammate_host.clone(),
-            },
-            tooling: share_tooling_services(&self.tooling),
-            runtime_intrinsics_enabled: self.runtime_intrinsics_enabled,
-            tool_audience: self.tool_audience.clone(),
-            persisted_runtime_identifier: self.persisted_runtime_identifier.clone(),
-            lease: None,
-            agent_contexts: Arc::new(RwLock::new(HashMap::new())),
-            provider_registry: self.provider_registry.clone(),
-        }
+    pub fn with_tool_authorizer(&self, authorizer: Arc<dyn ToolAuthorizer>) -> Self {
+        let mut handle = self.clone();
+        handle.execution.tool_authorizer = Some(authorizer);
+        handle
+    }
+
+    pub fn with_compaction_engine(&self, engine: Arc<dyn CompactionEngine>) -> Self {
+        let mut handle = self.clone();
+        handle.persistence.compaction = engine;
+        handle
+    }
+
+    pub fn with_pre_hooks(&self, hooks: PreExecutionHooks) -> Self {
+        let mut handle = self.clone();
+        handle.execution.pre_hooks = hooks;
+        handle
+    }
+
+    pub fn with_post_hooks(&self, hooks: PostExecutionHooks) -> Self {
+        let mut handle = self.clone();
+        handle.execution.post_hooks = hooks;
+        handle
+    }
+
+    pub fn with_execution_hooks(&self, hooks: ExecutionHooks) -> Self {
+        let mut handle = self.clone();
+        handle.execution.execution_hooks = hooks;
+        handle
     }
 }
 
@@ -503,6 +217,36 @@ mod tests {
 
     #[async_trait]
     impl ToolExecutor for NamedTool {}
+
+    #[test]
+    fn policy_and_metadata_changes_reuse_store_services() {
+        let root = RuntimeHandle::new(false);
+        let adjusted = root
+            .with_policy(RuntimePolicy::default())
+            .with_pre_hooks(PreExecutionHooks::new())
+            .with_post_hooks(PostExecutionHooks::new())
+            .with_runtime_identifier("different");
+        assert!(Arc::ptr_eq(
+            &root.persistence.memory,
+            &adjusted.persistence.memory
+        ));
+        assert!(Arc::ptr_eq(&root.agent_contexts, &adjusted.agent_contexts));
+        let session = adjusted.with_hooks(RuntimeHooks::new());
+        assert!(!Arc::ptr_eq(
+            &adjusted.persistence.memory,
+            &session.persistence.memory
+        ));
+        assert!(!Arc::ptr_eq(
+            &adjusted.agent_contexts,
+            &session.agent_contexts
+        ));
+        let new_store =
+            adjusted.rebind_store(Arc::new(crate::runtime::VolatileRuntimeStore::new()));
+        assert!(!Arc::ptr_eq(
+            &adjusted.persistence.memory,
+            &new_store.persistence.memory
+        ));
+    }
 
     #[test]
     fn derived_handles_share_live_tool_registration_and_removal() {

@@ -104,8 +104,7 @@ impl RuntimeBuilder {
     pub(crate) fn with_shared_store(self, store: std::sync::Arc<dyn RuntimeStore>) -> Self {
         Self {
             handle: self.handle.rebind_store(store),
-            provider_registry: self.provider_registry,
-            mcp_configs: self.mcp_configs,
+            ..self
         }
     }
 
@@ -116,8 +115,7 @@ impl RuntimeBuilder {
     {
         Self {
             handle: self.handle.with_executor(Arc::new(executor)),
-            provider_registry: self.provider_registry,
-            mcp_configs: self.mcp_configs,
+            ..self
         }
     }
 
@@ -128,8 +126,7 @@ impl RuntimeBuilder {
     {
         Self {
             handle: self.handle.with_compaction_engine(Arc::new(engine)),
-            provider_registry: self.provider_registry,
-            mcp_configs: self.mcp_configs,
+            ..self
         }
     }
 
@@ -137,8 +134,7 @@ impl RuntimeBuilder {
     pub fn with_policy(self, policy: RuntimePolicy) -> Self {
         Self {
             handle: self.handle.with_policy(policy),
-            provider_registry: self.provider_registry,
-            mcp_configs: self.mcp_configs,
+            ..self
         }
     }
 
@@ -149,8 +145,7 @@ impl RuntimeBuilder {
     {
         Self {
             handle: self.handle.with_tool_authorizer(Arc::new(tool_authorizer)),
-            provider_registry: self.provider_registry,
-            mcp_configs: self.mcp_configs,
+            ..self
         }
     }
 
@@ -158,8 +153,7 @@ impl RuntimeBuilder {
     pub fn with_runtime_identifier(self, runtime_identifier: impl Into<Arc<str>>) -> Self {
         Self {
             handle: self.handle.with_runtime_identifier(runtime_identifier),
-            provider_registry: self.provider_registry,
-            mcp_configs: self.mcp_configs,
+            ..self
         }
     }
 
@@ -171,8 +165,7 @@ impl RuntimeBuilder {
         let hooks = self.handle.hooks().clone().with_hook(hook);
         Self {
             handle: self.handle.with_hooks(hooks),
-            provider_registry: self.provider_registry,
-            mcp_configs: self.mcp_configs,
+            ..self
         }
     }
 
@@ -184,8 +177,7 @@ impl RuntimeBuilder {
         let pre_hooks = self.handle.pre_hooks().clone().with_hook(hook);
         Self {
             handle: self.handle.with_pre_hooks(pre_hooks),
-            provider_registry: self.provider_registry,
-            mcp_configs: self.mcp_configs,
+            ..self
         }
     }
 
@@ -201,8 +193,7 @@ impl RuntimeBuilder {
         let post_hooks = self.handle.post_hooks().clone().with_hook(hook);
         Self {
             handle: self.handle.with_post_hooks(post_hooks),
-            provider_registry: self.provider_registry,
-            mcp_configs: self.mcp_configs,
+            ..self
         }
     }
 
@@ -218,8 +209,7 @@ impl RuntimeBuilder {
             .with_participant(participant);
         Self {
             handle: self.handle.with_execution_hooks(hooks),
-            provider_registry: self.provider_registry,
-            mcp_configs: self.mcp_configs,
+            ..self
         }
     }
 
@@ -231,8 +221,7 @@ impl RuntimeBuilder {
         let hooks = self.handle.execution_hooks().clone().extend(participants);
         Self {
             handle: self.handle.with_execution_hooks(hooks),
-            provider_registry: self.provider_registry,
-            mcp_configs: self.mcp_configs,
+            ..self
         }
     }
 
@@ -243,8 +232,7 @@ impl RuntimeBuilder {
     {
         Self {
             handle: self.handle.with_hooks(RuntimeHooks::new().extend(hooks)),
-            provider_registry: self.provider_registry,
-            mcp_configs: self.mcp_configs,
+            ..self
         }
     }
 
