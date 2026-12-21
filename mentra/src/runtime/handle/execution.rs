@@ -154,12 +154,12 @@ impl RuntimeHandle {
         teammate_name: &str,
         agent: std::sync::Arc<tokio::sync::Mutex<crate::Agent>>,
     ) -> Result<crate::team::TeammateActorHandle, RuntimeError> {
-        Ok(self.collaboration.teammate_host.spawn_teammate(
+        self.collaboration.teammate_host.spawn_teammate(
             self.collaboration.team.clone(),
             team_dir.to_path_buf(),
             teammate_name.to_string(),
             agent,
-        ))
+        )
     }
 
     pub fn register_teammate(

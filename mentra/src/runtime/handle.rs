@@ -46,7 +46,6 @@ pub struct RuntimeHandle {
     pub(crate) persistence: PersistenceServices,
     pub(crate) collaboration: CollaborationServices,
     pub(crate) tooling: ToolingServices,
-    pub(crate) runtime_intrinsics_enabled: bool,
     tool_audience: Option<ToolAudience>,
     persisted_runtime_identifier: Arc<str>,
     lease: Option<Arc<AgentLease>>,
