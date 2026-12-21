@@ -454,6 +454,7 @@ fn result_text(block: &ContentBlock) -> (String, bool) {
     }
 }
 
+#[cfg(feature = "builtin-files")]
 async fn run_files_rewrite(
     original: &'static str,
     rewritten: &'static str,
@@ -736,6 +737,7 @@ async fn a_hook_rewriting_into_schema_invalid_input_is_refused_before_anyone_is_
     .await;
 }
 
+#[cfg(feature = "builtin-files")]
 #[tokio::test]
 async fn a_files_hook_cannot_turn_a_parallel_read_into_an_exclusive_write() {
     let (result, requests) = run_files_rewrite(
@@ -756,6 +758,7 @@ async fn a_files_hook_cannot_turn_a_parallel_read_into_an_exclusive_write() {
     );
 }
 
+#[cfg(feature = "builtin-files")]
 #[tokio::test]
 async fn an_exclusive_files_call_stays_serial_when_a_hook_rewrites_it_to_a_read() {
     let (result, requests) = run_files_rewrite(

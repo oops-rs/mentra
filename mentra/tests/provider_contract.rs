@@ -182,3 +182,29 @@ fn failed_conversation_isolation_does_not_reuse_the_shared_member() {
     ));
     assert!(runtime.list_persisted_agents("default").unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn file_profiles_are_available_or_explicitly_rejected() {
+    use mentra::{FileToolProfile as Files, error::RuntimeError};
+    for chosen in [Files::None, Files::Batched, Files::Split, Files::Both] {
+        let builder = || {
+            Runtime::builder()
+                .with_store(VolatileRuntimeStore::new())
+                .with_provider_instance(Local)
+                .with_file_tools(chosen)
+        };
+        for built in [builder().build(), builder().build_async().await] {
+            if chosen == Files::None || cfg!(feature = "builtin-files") {
+                let tools = built.unwrap().tools();
+                let has = |name: &str| tools.iter().any(|tool| tool.provider.name == name);
+                assert_eq!(has("files"), matches!(chosen, Files::Batched | Files::Both));
+                assert_eq!(has("edit"), matches!(chosen, Files::Split | Files::Both));
+                assert!(has("shell"));
+            } else {
+                assert!(
+                    matches!(built,Err(RuntimeError::OperationDenied(message)) if message.contains("builtin-files"))
+                );
+            }
+        }
+    }
+}

@@ -241,18 +241,13 @@ impl ToolContext<'_> {
     /// under the runtime's read policy, as the file tools do: the resolved
     /// path and the bytes. A refusal is reported as the file tools report one.
     pub fn read_file_bytes(&self, path: &str) -> Result<(PathBuf, Vec<u8>), String> {
-        crate::tool::files::access::read(
-            &self.runtime,
-            &self.agent_id,
-            &self.working_directory,
-            path,
-        )
+        crate::tool::file_access::read(&self.runtime, &self.agent_id, &self.working_directory, path)
     }
 
     /// Writes `bytes` to `path` under the runtime's write policy, as the file
     /// tools do, making its directories: the resolved path written.
     pub fn write_file_bytes(&self, path: &str, bytes: &[u8]) -> Result<PathBuf, String> {
-        crate::tool::files::access::write(
+        crate::tool::file_access::write(
             &self.runtime,
             &self.agent_id,
             &self.working_directory,
@@ -689,18 +684,13 @@ impl ParallelToolContext {
     /// under the runtime's read policy, as the file tools do: the resolved
     /// path and the bytes. A refusal is reported as the file tools report one.
     pub fn read_file_bytes(&self, path: &str) -> Result<(PathBuf, Vec<u8>), String> {
-        crate::tool::files::access::read(
-            &self.runtime,
-            &self.agent_id,
-            &self.working_directory,
-            path,
-        )
+        crate::tool::file_access::read(&self.runtime, &self.agent_id, &self.working_directory, path)
     }
 
     /// Writes `bytes` to `path` under the runtime's write policy, as the file
     /// tools do, making its directories: the resolved path written.
     pub fn write_file_bytes(&self, path: &str, bytes: &[u8]) -> Result<PathBuf, String> {
-        crate::tool::files::access::write(
+        crate::tool::file_access::write(
             &self.runtime,
             &self.agent_id,
             &self.working_directory,

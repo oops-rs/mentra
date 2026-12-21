@@ -1582,7 +1582,9 @@ async fn all_session_events_from_turn_are_serializable_to_json() {
 // The MockRuntime builder registers builtin tools (including `files`) automatically
 // via Runtime::builder() -> RuntimeBuilder::new(true).
 
-use crate::agent::{AgentConfig, WorkspaceConfig};
+use crate::agent::AgentConfig;
+#[cfg(feature = "builtin-files")]
+use crate::agent::WorkspaceConfig;
 
 /// Creates a unique temp directory and returns (base_dir, unique_suffix).
 fn unique_test_base_dir(label: &str) -> std::path::PathBuf {
@@ -1596,6 +1598,7 @@ fn unique_test_base_dir(label: &str) -> std::path::PathBuf {
     std::fs::canonicalize(&base_dir).unwrap_or(base_dir)
 }
 
+#[cfg(feature = "builtin-files")]
 #[tokio::test]
 async fn files_tool_create_emits_tool_progress_with_file_op_metadata() {
     let base_dir = unique_test_base_dir("file-op-test");
@@ -1671,6 +1674,7 @@ async fn files_tool_create_emits_tool_progress_with_file_op_metadata() {
     let _ = std::fs::remove_dir_all(&base_dir);
 }
 
+#[cfg(feature = "builtin-files")]
 #[tokio::test]
 async fn files_tool_set_emits_tool_progress_with_file_op_metadata() {
     let base_dir = unique_test_base_dir("file-set-test");
@@ -1736,6 +1740,7 @@ async fn files_tool_set_emits_tool_progress_with_file_op_metadata() {
     let _ = std::fs::remove_dir_all(&base_dir);
 }
 
+#[cfg(feature = "builtin-files")]
 #[tokio::test]
 async fn files_tool_read_does_not_emit_file_op_progress() {
     let base_dir = unique_test_base_dir("file-read-test");
@@ -2166,6 +2171,7 @@ async fn tool_execution_error_emits_tool_completed_with_is_error() {
 
 // ---- Task 2A.8: Full scenario integration test ----
 
+#[cfg(feature = "builtin-files")]
 #[tokio::test]
 async fn full_scenario_prompt_shell_file_events_end_to_end() {
     let base_dir = unique_test_base_dir("scenario-e2e");

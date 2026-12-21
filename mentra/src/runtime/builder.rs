@@ -26,6 +26,7 @@ use mcp::McpRegistration;
 /// Builder for constructing a [`Runtime`] with providers, tools, and policies.
 pub struct RuntimeBuilder {
     handle: RuntimeHandle,
+    file_tools: FileToolProfile,
     #[cfg(feature = "mcp-client")]
     mcp_configs: Vec<McpRegistration>,
 }
@@ -35,6 +36,11 @@ impl RuntimeBuilder {
     pub fn new(runtime_intrinsics_enabled: bool) -> Self {
         Self {
             handle: RuntimeHandle::new(runtime_intrinsics_enabled),
+            file_tools: if runtime_intrinsics_enabled {
+                FileToolProfile::default()
+            } else {
+                FileToolProfile::None
+            },
             #[cfg(feature = "mcp-client")]
             mcp_configs: Vec::new(),
         }
@@ -51,11 +57,15 @@ impl RuntimeBuilder {
 
     /// Reconfigures the eagerly registered builtin file-tool surface.
     ///
-    /// The default is [`FileToolProfile::Batched`], preserving the historical
-    /// `files` tool. [`FileToolProfile::None`] removes every builtin file tool
+    /// With `builtin-files`, the default is [`FileToolProfile::Batched`].
+    /// Without it, only [`FileToolProfile::None`] is available. An explicit
+    /// request for an unavailable profile fails at build time.
+    /// [`FileToolProfile::None`] removes every builtin file tool
     /// without affecting non-file builtins. This method also works with
     /// [`Runtime::empty_builder`] to opt into only the selected file tools.
-    pub fn with_file_tools(self, profile: FileToolProfile) -> Self {
+    pub fn with_file_tools(mut self, profile: FileToolProfile) -> Self {
+        self.file_tools = profile;
+        #[cfg(feature = "builtin-files")]
         self.handle.configure_file_tools(profile);
         self
     }
@@ -345,6 +355,12 @@ impl RuntimeBuilder {
     /// calling this is refused rather than silently honored halfway. Use
     /// [`build_async`](Self::build_async) when MCP servers are configured.
     pub fn build(self) -> Result<Runtime, RuntimeError> {
+        if !self.file_tools.is_available() {
+            return Err(RuntimeError::OperationDenied(format!(
+                "file tool profile {:?} requires the builtin-files feature",
+                self.file_tools
+            )));
+        }
         if self.handle.registry().is_empty() {
             return Err(RuntimeError::ProviderNotFound(None));
         }

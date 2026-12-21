@@ -623,16 +623,12 @@ mod tests {
     async fn a_mock_runtime_can_exercise_the_permission_path() {
         let mock = MockRuntime::builder()
             .with_tool_authorizer(AlwaysPrompts)
-            // A builtin, so the call really reaches the tool layer and
-            // therefore the authorizer.
-            .tool_calls(vec![MockToolCall::new(
-                "files",
-                json!({"operations": [{"op": "list", "path": "."}]}),
-            )])
+            .tool_calls([MockToolCall::new("echo_tool", json!({}))])
             .text("done")
             .build()
             .unwrap();
 
+        mock.runtime().register_tool(EchoTool);
         let mut session = mock.runtime().create_session("test", mock.model()).unwrap();
 
         let mut events = session.subscribe();
@@ -685,15 +681,13 @@ mod tests {
     #[tokio::test]
     async fn a_mock_runtime_can_exercise_the_interception_path() {
         let mock = MockRuntime::builder()
-            .with_pre_hook(DenyTool("files"))
-            .tool_calls(vec![MockToolCall::new(
-                "files",
-                json!({"operations": [{"op": "list", "path": "."}]}),
-            )])
+            .with_pre_hook(DenyTool("echo_tool"))
+            .tool_calls([MockToolCall::new("echo_tool", json!({}))])
             .text("done")
             .build()
             .unwrap();
 
+        mock.runtime().register_tool(EchoTool);
         let mut session = mock.runtime().create_session("test", mock.model()).unwrap();
 
         let _ = session.append_turn(vec![ContentBlock::text("go")]).await;

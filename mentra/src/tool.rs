@@ -2,8 +2,11 @@ mod authorization;
 /// Bash command validation — safety checks before shell execution.
 pub mod bash_validation;
 mod builtin;
+#[cfg(feature = "builtin-files")]
 mod coding;
 mod descriptor;
+mod file_access;
+#[cfg(feature = "builtin-files")]
 mod files;
 mod forwarding;
 mod function;
@@ -44,7 +47,9 @@ pub(crate) use runtime::ToolRuntime;
 
 pub(crate) use builtin::ReadToolResultTool;
 use builtin::{BackgroundRunTool, CheckBackgroundTool, LoadSkillTool, ShellTool};
+#[cfg(feature = "builtin-files")]
 use coding::{EditTool, GlobTool, GrepTool, ListTool, ReadTool, WriteTool};
+#[cfg(feature = "builtin-files")]
 use files::FilesTool;
 
 static NEXT_TOOL_REGISTRATION_GENERATION: AtomicU64 = AtomicU64::new(1);
@@ -61,11 +66,19 @@ pub(crate) const LOAD_SKILL_TOOL_NAME: &str = "load_skill";
 /// surfaces over the same workspace engine.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum FileToolProfile {
+    #[cfg_attr(not(feature = "builtin-files"), default)]
     None,
-    #[default]
+    #[cfg_attr(feature = "builtin-files", default)]
     Batched,
     Split,
     Both,
+}
+
+impl FileToolProfile {
+    /// Whether this build includes the tools needed by this profile.
+    pub const fn is_available(self) -> bool {
+        matches!(self, Self::None) || cfg!(feature = "builtin-files")
+    }
 }
 
 /// Opaque identity selecting one audience-specific tool namespace.
@@ -840,13 +853,15 @@ impl ToolRegistry {
         self.detach_tool(LOAD_SKILL_TOOL_NAME)
     }
 
-    pub(crate) fn register_builtin_tools(&mut self, file_tools: FileToolProfile) {
+    pub(crate) fn register_builtin_tools(&mut self) {
         self.register_tool(ShellTool);
         self.register_tool(BackgroundRunTool);
         self.register_tool(CheckBackgroundTool);
-        drop(self.configure_file_tools(file_tools));
+        #[cfg(feature = "builtin-files")]
+        drop(self.configure_file_tools(FileToolProfile::default()));
     }
 
+    #[cfg(feature = "builtin-files")]
     pub(crate) fn configure_file_tools(
         &mut self,
         profile: FileToolProfile,
@@ -880,6 +895,7 @@ impl ToolRegistry {
         detached_handlers
     }
 
+    #[cfg(feature = "builtin-files")]
     fn insert_prepared_collect(
         &mut self,
         prepared: PreparedTool,
@@ -943,10 +959,16 @@ mod tests {
     #[test]
     fn every_builtin_tool_schema_is_a_plain_object_at_the_root() {
         let mut registry = ToolRegistry::default();
-        registry.register_builtin_tools(FileToolProfile::Both);
+        registry.register_builtin_tools();
+        #[cfg(feature = "builtin-files")]
+        drop(registry.configure_file_tools(FileToolProfile::Both));
 
         let tools = registry.tools();
-        assert!(tools.len() > 3, "file tools are registered too");
+        assert!(tools.len() >= 3);
+        assert_eq!(
+            tools.iter().any(|tool| tool.name == "files"),
+            cfg!(feature = "builtin-files")
+        );
         for tool in tools.iter() {
             let schema = &tool.input_schema;
             assert_eq!(schema["type"], "object", "{} root type", tool.name);
@@ -1031,12 +1053,12 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "http-providers")]
+    #[cfg(all(feature = "http-providers", feature = "builtin-files"))]
     #[test]
     fn builtin_shell_and_files_tools_serialize_as_non_strict_responses_functions() {
         use std::{borrow::Cow, collections::BTreeMap};
         let mut registry = ToolRegistry::default();
-        registry.register_builtin_tools(FileToolProfile::default());
+        registry.register_builtin_tools();
 
         let request = mentra_provider::Request {
             model: Cow::Borrowed("gpt-5"),
@@ -1070,9 +1092,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "builtin-files")]
     fn file_tool_profiles_replace_the_eager_builtin_surface() {
         let mut registry = ToolRegistry::default();
-        registry.register_builtin_tools(FileToolProfile::Batched);
+        registry.register_builtin_tools();
         assert!(registry.get_tool("files").is_some());
         assert!(registry.get_tool("read").is_none());
 

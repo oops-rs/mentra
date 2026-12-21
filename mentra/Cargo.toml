@@ -19,7 +19,8 @@ categories = ["asynchronous", "development-tools"]
 # left to mentra-provider's own default (which is why the dependency below sets
 # `default-features = false`) so a host that only ever streams over HTTP+SSE can
 # turn it off here and drop tokio-tungstenite from its tree.
-default = ["http-providers", "responses-websocket", "store-sqlite", "responses-zstd", "mcp-client"]
+default = ["builtin-files", "http-providers", "responses-websocket", "store-sqlite", "responses-zstd", "mcp-client"]
+builtin-files = ["dep:glob-match", "dep:ignore", "dep:similar", "dep:unicode-normalization"]
 http-providers = ["mentra-provider/http-providers"]
 mcp-client = ["dep:reqwest", "dep:url", "dep:futures-util"]
 responses-zstd = ["http-providers", "mentra-provider/responses-zstd"]
@@ -78,13 +79,13 @@ ring = { version = "0.17.14", optional = true }
 # The A2A v1.0 wire types, renamed so the extern crate cannot be confused with
 # the `mentra::a2a` module it serves (its library name is otherwise `a2a`).
 a2a_lf = { package = "a2a-lf", version = "0.4.1", optional = true }
-glob-match = { workspace = true }
+glob-match = { workspace = true, optional = true }
 # Gitignore matching for the workspace search walk. `ignore` also ships a
 # directory walker, which is deliberately unused: the walk here reauthorizes
 # every entry against the agent's read roots, and a third-party walker cannot.
-ignore = "0.4.23"
-similar = "2.7.0"
-unicode-normalization = "0.1.24"
+ignore = { version = "0.4.23", optional = true }
+similar = { version = "2.7.0", optional = true }
+unicode-normalization = { version = "0.1.24", optional = true }
 
 [dev-dependencies]
 # The benchmarks drive Tokio directly and use Criterion's Cargo entry point.

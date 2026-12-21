@@ -537,6 +537,7 @@ fn runtime_reads_effective_audience_tool_descriptors_in_name_order() {
     drop(beta_guard);
 }
 
+#[cfg(feature = "builtin-files")]
 #[test]
 fn runtime_builder_publicly_selects_split_file_tools() {
     let model = ModelInfo::new("mock-model", BuiltinProvider::OpenAI);

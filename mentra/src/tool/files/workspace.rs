@@ -20,6 +20,7 @@ use ignore::{
 use regex::Regex;
 
 use crate::runtime::{RuntimeHandle, RuntimeHookEvent};
+use crate::tool::file_access::normalize_path;
 
 #[derive(Debug, Clone)]
 enum OverlayEntry {
@@ -751,43 +752,6 @@ fn cap_search_line(line: &str, max_chars: usize) -> String {
 
 fn normalize_display_path(path: String) -> String {
     path.replace('\\', "/")
-}
-
-pub(crate) fn normalize_path(path: PathBuf) -> Result<PathBuf, String> {
-    let mut normalized = if path.is_absolute() {
-        PathBuf::new()
-    } else {
-        return Err(format!(
-            "Path '{}' must resolve to an absolute path",
-            path.display()
-        ));
-    };
-
-    for component in path.components() {
-        match component {
-            Component::Prefix(prefix) => normalized.push(prefix.as_os_str()),
-            Component::RootDir => normalized.push(component.as_os_str()),
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if !normalized.pop() || !normalized.is_absolute() {
-                    return Err(format!(
-                        "Path '{}' escapes the filesystem root",
-                        path.display()
-                    ));
-                }
-            }
-            Component::Normal(segment) => normalized.push(segment),
-        }
-    }
-
-    if !normalized.is_absolute() {
-        return Err(format!(
-            "Path '{}' must resolve to an absolute path",
-            path.display()
-        ));
-    }
-
-    Ok(normalized)
 }
 
 fn temporary_path(path: &Path) -> PathBuf {

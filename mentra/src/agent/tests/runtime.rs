@@ -458,6 +458,7 @@ async fn tool_authorizer_timeout_blocks_execution() {
     ));
 }
 
+#[cfg(feature = "builtin-files")]
 #[tokio::test]
 async fn files_tool_authorization_preview_exposes_resolved_paths() {
     let model = model_info("model", BuiltinProvider::Anthropic);

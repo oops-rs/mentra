@@ -20,8 +20,8 @@ use tokio::{
 };
 
 use crate::{
-    AgentConfig, BuiltinProvider, ContentBlock, FileToolProfile, Role, TerminalOutputSpec,
-    agent::{CompactionConfig, ToolProfile, WorkspaceConfig},
+    AgentConfig, BuiltinProvider, ContentBlock, Role, TerminalOutputSpec,
+    agent::{CompactionConfig, ToolProfile},
     provider::{ContentBlockDelta, ContentBlockStart, ProviderError, ProviderEvent, ToolChoice},
     runtime::{RunOptions, Runtime, RuntimeError, RuntimeHookEvent, RuntimePolicy},
     tool::{
@@ -806,6 +806,7 @@ async fn structured_tool_projects_content_and_hides_details_from_provider() {
     assert_eq!(details, Some(Some(json!({ "secret": "shh" }))));
 }
 
+#[cfg(feature = "builtin-files")]
 #[tokio::test]
 async fn edit_tool_details_never_enter_provider_projected_result_content() {
     let model = model_info("model", BuiltinProvider::Anthropic);
@@ -830,7 +831,7 @@ async fn edit_tool_details_never_enter_provider_projected_result_content() {
     std::fs::create_dir_all(&workspace).expect("create workspace");
     std::fs::write(workspace.join("note.txt"), "before\n").expect("write note");
     let runtime = Runtime::builder()
-        .with_file_tools(FileToolProfile::Split)
+        .with_file_tools(crate::FileToolProfile::Split)
         .with_provider_instance(provider.clone())
         .build()
         .expect("build runtime");
@@ -839,7 +840,7 @@ async fn edit_tool_details_never_enter_provider_projected_result_content() {
             "agent",
             model,
             AgentConfig {
-                workspace: WorkspaceConfig {
+                workspace: crate::agent::WorkspaceConfig {
                     base_dir: workspace.clone(),
                     ..Default::default()
                 },

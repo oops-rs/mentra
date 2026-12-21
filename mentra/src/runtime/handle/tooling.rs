@@ -1,6 +1,7 @@
 use super::*;
 
 impl RuntimeHandle {
+    #[cfg(feature = "builtin-files")]
     pub fn configure_file_tools(&self, profile: crate::tool::FileToolProfile) {
         let detached_handlers = {
             self.tooling
@@ -766,7 +767,12 @@ mod tests {
                 )
                 .is_err()
         );
+    }
 
+    #[cfg(feature = "builtin-files")]
+    #[test]
+    fn a_builtin_file_registration_supersedes_the_audience_guard() {
+        let runtime = RuntimeHandle::new(false);
         let file_audience = crate::tool::ToolAudience::new("file-profile");
         let file_guard = runtime
             .try_register_tool_for_audience(
