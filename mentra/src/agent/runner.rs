@@ -15,7 +15,8 @@ use crate::{
 };
 
 use super::{
-    Agent, AgentEvent, AgentStatus, PendingAssistantTurn, RequestToolResultElision,
+    Agent, AgentEvent, AgentStatus, CompactionTrigger, PendingAssistantTurn,
+    RequestToolResultElision,
     pending::InvalidToolUse,
     round_strategy::{
         ReasoningChange, RoundAdjustment, RoundBoundary, RoundContext, RoundDecision,
@@ -519,9 +520,20 @@ impl<'a> TurnRunner<'a> {
             Err(RuntimeError::FailedToStreamResponse(error))
                 if error.is_context_length_exceeded() =>
             {
-                self.agent
-                    .compact_after_context_overflow(&compaction_bounds, Some(&self.options))
-                    .await?;
+                // With only a protected tail there is no shorter context to
+                // send. Preserve the provider's refusal without a duplicate call.
+                let Some(_) = self
+                    .agent
+                    .compact_history(
+                        CompactionTrigger::Auto,
+                        None,
+                        &compaction_bounds,
+                        Some(&self.options),
+                    )
+                    .await?
+                else {
+                    return Err(RuntimeError::FailedToStreamResponse(error));
+                };
                 self.open_model_stream().await?
             }
             Err(error) => return Err(error),

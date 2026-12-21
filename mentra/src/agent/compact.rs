@@ -109,22 +109,6 @@ impl Agent {
         Ok(())
     }
 
-    /// Compacts because the provider refused the request as too long.
-    ///
-    /// Unlike [`auto_compact_if_needed`](Self::auto_compact_if_needed) this
-    /// consults no threshold: the threshold is an estimate of what will fit and
-    /// the provider has just said, authoritatively, that it did not. There is
-    /// nothing left to predict.
-    pub(crate) async fn compact_after_context_overflow(
-        &mut self,
-        bounds: &CompactionBounds,
-        run_options: Option<&RunOptions>,
-    ) -> Result<(), RuntimeError> {
-        self.compact_history(CompactionTrigger::Auto, None, bounds, run_options)
-            .await?;
-        Ok(())
-    }
-
     /// Compacts the transcript, telling the summarizer what the caller wants
     /// kept.
     ///
