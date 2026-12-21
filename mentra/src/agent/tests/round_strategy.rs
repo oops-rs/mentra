@@ -498,3 +498,57 @@ async fn assistant_boundary_continue_returns_inject_runs_another_round() {
         );
     }
 }
+
+#[tokio::test]
+async fn local_summary_and_main_request_share_one_attempt_counter() {
+    let model = model_info("model", BuiltinProvider::Anthropic);
+    let provider = ScriptedProvider::new(
+        BuiltinProvider::Anthropic,
+        vec![model.clone()],
+        vec![
+            text_stream(&model.id, &"history ".repeat(120)),
+            text_stream(&model.id, "summary"),
+            text_stream(&model.id, "answer"),
+        ],
+    );
+    let strategy = ScriptedStrategy::new(Vec::new());
+    let runtime = Runtime::empty_builder()
+        .with_store(crate::runtime::VolatileRuntimeStore::new())
+        .with_provider_instance(provider.clone())
+        .build()
+        .unwrap();
+    let mut agent = runtime
+        .spawn_with_config(
+            "agent",
+            model,
+            crate::AgentConfig {
+                compaction: crate::agent::CompactionConfig {
+                    auto_compact_threshold_tokens: Some(100),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let options = RunOptions {
+        model_budget: Some(2),
+        round_strategy: Some(strategy.clone()),
+        ..Default::default()
+    };
+    agent
+        .run(vec![ContentBlock::text("first")], options.clone())
+        .await
+        .unwrap();
+    let answer = agent
+        .run(vec![ContentBlock::text("second")], options)
+        .await
+        .unwrap();
+    assert_eq!(answer.text(), "answer");
+    let counts = strategy
+        .observations()
+        .into_iter()
+        .map(|o| (o.rounds_completed, o.model_requests))
+        .collect::<Vec<_>>();
+    assert_eq!(counts, [(1, 1), (1, 2)]);
+    assert_eq!(provider.recorded_requests().await.len(), 3);
+}

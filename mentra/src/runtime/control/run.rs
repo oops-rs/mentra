@@ -214,9 +214,10 @@ pub struct RunOptions {
     /// schedule is mentra's historical one, unchanged.
     pub provider_retry: ProviderRetry,
     pub tool_budget: Option<usize>,
-    /// A bound on how many provider requests this run may make, counting failed
-    /// attempts — see [`retry_budget`](Self::retry_budget). `None` (the
-    /// default) never bounds the run.
+    /// The maximum model attempts for this run. Each stream open, transport
+    /// retry, native compaction, local summary and post-overflow resend counts,
+    /// even on failure. A no-op compaction makes no request. A delegated run
+    /// has its own allowance. `None` (the default) sets no limit.
     pub model_budget: Option<usize>,
     /// A per-run [`RoundStrategy`](crate::agent::RoundStrategy) invoked at each
     /// round boundary (after a committed tool round and after a committed

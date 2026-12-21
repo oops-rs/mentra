@@ -1690,6 +1690,129 @@ async fn overflow_retries_once_only_after_applying_a_summary() {
 }
 
 #[tokio::test]
+async fn overflow_cannot_spend_a_request_past_the_model_budget() {
+    for limit in 1..=3 {
+        let model = model_info("model", BuiltinProvider::Anthropic);
+        let provider = ScriptedProvider::new(
+            BuiltinProvider::Anthropic,
+            vec![model.clone()],
+            vec![
+                text_stream(&model.id, &"history ".repeat(120)),
+                too_long(),
+                text_stream(&model.id, "summary"),
+                text_stream(&model.id, "recovered"),
+            ],
+        );
+        let runtime = Runtime::empty_builder()
+            .with_store(VolatileRuntimeStore::new())
+            .with_provider_instance(provider.clone())
+            .build()
+            .unwrap();
+        let mut agent = runtime.spawn("agent", model).unwrap();
+        agent.send(vec![ContentBlock::text("first")]).await.unwrap();
+        let result = agent
+            .run(
+                vec![ContentBlock::text("second")],
+                RunOptions {
+                    model_budget: Some(limit),
+                    ..Default::default()
+                },
+            )
+            .await;
+        assert_eq!(
+            provider.recorded_requests().await.len(),
+            1 + limit,
+            "the warm-up is a separate run"
+        );
+        if limit == 3 {
+            assert_eq!(result.unwrap().text(), "recovered");
+        } else {
+            assert!(matches!(result,Err(RuntimeError::ModelBudgetExceeded(n)) if n == limit));
+        }
+    }
+}
+
+#[tokio::test]
+async fn every_compaction_path_uses_the_active_run_request_budget() {
+    for case in ["automatic", "intrinsic", "remote", "fallback", "failed"] {
+        let model = model_info("model", BuiltinProvider::Anthropic);
+        let mut scripts = vec![text_stream(&model.id, &"history ".repeat(120))];
+        if case == "intrinsic" {
+            scripts.push(tool_use_stream(&model.id, "call", "compact", "{}"));
+        }
+        if case == "failed" {
+            scripts.push(super::support::StreamScript::Failure(
+                ProviderError::InvalidResponse("summary failed".into()),
+            ));
+        } else if case != "remote" {
+            scripts.push(text_stream(&model.id, "summary"));
+        }
+        scripts.push(text_stream(&model.id, "over budget"));
+        let native = matches!(case, "remote" | "fallback");
+        let provider =
+            ScriptedProvider::new(BuiltinProvider::Anthropic, vec![model.clone()], scripts)
+                .with_capabilities(ProviderCapabilities {
+                    supports_history_compaction: native,
+                    ..Default::default()
+                });
+        if native {
+            // An empty native response requires a second, local pass.
+            let output = if case == "remote" {
+                vec![CompactionInputItem::CompactionSummary {
+                    content: "summary".into(),
+                }]
+            } else {
+                vec![]
+            };
+            provider
+                .push_compact_response(Ok(CompactionResponse {
+                    output,
+                    usage: None,
+                }))
+                .await;
+        }
+        let runtime = Runtime::builder()
+            .with_store(VolatileRuntimeStore::new())
+            .with_provider_instance(provider.clone())
+            .build()
+            .unwrap();
+        let mut agent = runtime
+            .spawn_with_config(
+                "agent",
+                model,
+                AgentConfig {
+                    compaction: CompactionConfig {
+                        mode: CompactionMode::PreferRemote,
+                        auto_compact_threshold_tokens: (case != "intrinsic").then_some(100),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        agent.send(vec![ContentBlock::text("first")]).await.unwrap();
+        let result = agent
+            .run(
+                vec![ContentBlock::text("second")],
+                RunOptions {
+                    model_budget: Some(1),
+                    ..Default::default()
+                },
+            )
+            .await;
+        assert!(
+            matches!(result, Err(RuntimeError::ModelBudgetExceeded(1))),
+            "{case}: {result:?}"
+        );
+        assert_eq!(
+            provider.recorded_requests().await.len(),
+            if native { 1 } else { 2 },
+            "{case}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn overflow_recovery_survives_a_store_that_refuses_the_summary_write() {
     // The file store refuses long-term memory, and the compaction summary is
     // a long-term memory record. A recovery whose compaction is already

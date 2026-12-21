@@ -39,7 +39,6 @@ const MEMORY_SEARCH_TIMEOUT: Duration = Duration::from_millis(250);
 pub(super) struct TurnRunner<'a> {
     agent: &'a mut Agent,
     options: RunOptions,
-    model_requests: usize,
     /// Transient transport-connection retries made so far, counted separately
     /// from `model_requests` (which includes them) and from the loop's `rounds`
     /// counter (which counts only completed logical rounds). See
@@ -59,7 +58,6 @@ impl<'a> TurnRunner<'a> {
         Self {
             agent,
             options,
-            model_requests: 0,
             transport_retries: 0,
             tool_runtime,
         }
@@ -292,11 +290,7 @@ impl<'a> TurnRunner<'a> {
         {
             return Err(RuntimeError::MaxRoundsExceeded(limit));
         }
-        if self.model_requests >= self.options.model_budget() {
-            return Err(RuntimeError::ModelBudgetExceeded(
-                self.options.model_budget(),
-            ));
-        }
+        self.agent.model_requests().check()?;
         Ok(true)
     }
 
@@ -317,7 +311,7 @@ impl<'a> TurnRunner<'a> {
             assistant_message,
             tool_results,
             rounds,
-            self.model_requests,
+            self.agent.model_requests().issued(),
             self.transport_retries,
         );
         match strategy.on_round(context).await {
@@ -409,8 +403,11 @@ impl<'a> TurnRunner<'a> {
         let bounds = CompactionBounds::from_run_options(&self.options);
         let stream = loop {
             self.options.check_limits()?;
+            self.agent.model_requests().reserve()?;
             attempt += 1;
-            self.model_requests += 1;
+            if attempt > 1 {
+                self.transport_retries += 1;
+            }
             self.agent
                 .runtime
                 .emit_hook(RuntimeHookEvent::ModelRequestStarted {
@@ -441,7 +438,6 @@ impl<'a> TurnRunner<'a> {
                     if attempt <= self.options.retry_budget
                         && is_transient_provider_error(&error) =>
                 {
-                    self.transport_retries += 1;
                     self.agent
                         .runtime
                         .emit_hook(RuntimeHookEvent::ModelRequestFinished {
@@ -451,11 +447,7 @@ impl<'a> TurnRunner<'a> {
                             success: false,
                             error: Some(error.to_string()),
                         })?;
-                    if self.model_requests >= self.options.model_budget() {
-                        return Err(RuntimeError::ModelBudgetExceeded(
-                            self.options.model_budget(),
-                        ));
-                    }
+                    self.agent.model_requests().check()?;
                     // The provider's own answer, when it gave one, beats a
                     // schedule that cannot know how long the window is. See
                     // `ProviderRetry::delay_for` for which of the two wins.
@@ -492,11 +484,7 @@ impl<'a> TurnRunner<'a> {
     }
 
     async fn stream_turn(&mut self) -> Result<StreamedTurn, RuntimeError> {
-        if self.model_requests >= self.options.model_budget() {
-            return Err(RuntimeError::ModelBudgetExceeded(
-                self.options.model_budget(),
-            ));
-        }
+        self.agent.model_requests().check()?;
         self.agent.inject_team_inbox()?;
         self.agent.inject_background_notifications()?;
         self.agent.apply_deferred()?;

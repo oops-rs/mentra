@@ -99,9 +99,13 @@ impl Agent {
             .save_agent_record(&self.persisted_record())
     }
 
-    pub(crate) fn start_run_checkpoint(&mut self) -> Result<String, crate::runtime::RuntimeError> {
+    pub(crate) fn start_run_checkpoint(
+        &mut self,
+        model_budget: usize,
+    ) -> Result<String, crate::runtime::RuntimeError> {
         let run_id = self.runtime.store().start_run(&self.id)?;
         self.current_run = Some(ActiveRun {
+            requests: super::ModelRequests::new(model_budget),
             id: run_id.clone(),
             summaries: Vec::new(),
         });

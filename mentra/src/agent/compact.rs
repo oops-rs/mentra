@@ -3,7 +3,9 @@ use std::borrow::Cow;
 use crate::{
     ContentBlock, Message,
     agent::AgentEvent,
-    compaction::{CompactionBounds, archive_transcript, compaction_request_from_agent},
+    compaction::{
+        CompactionBounds, CompactionModel, archive_transcript, compaction_request_from_agent,
+    },
     error::{ErrorCategory, RuntimeError},
     memory::{ProjectedToolResultHistory, estimated_request_tokens, project_tool_result_history},
     runtime::RunOptions,
@@ -85,6 +87,9 @@ impl Agent {
                     if err.category() == ErrorCategory::Retryable
                         && attempt < AUTO_COMPACT_MAX_ATTEMPTS =>
                 {
+                    if let Some(run) = &self.current_run {
+                        run.requests.check()?;
+                    }
                     self.emit_event(AgentEvent::RetryAttempt {
                         agent_id: self.id().to_string(),
                         error_message: err.to_string(),
@@ -139,10 +144,14 @@ impl Agent {
             self.provider.as_ref(),
             &self.config.provider_request_options,
         )?;
+        let model = match &self.current_run {
+            Some(run) => CompactionModel::in_run(self.provider.as_ref(), &run.requests),
+            None => CompactionModel::new(self.provider.as_ref()),
+        };
         let Some(proposal) = self
             .runtime
             .compaction_engine()
-            .compact(self.provider.clone(), {
+            .compact(model, {
                 let mut request = compaction_request_from_agent(
                     self.model(),
                     self.memory.state().context_transcript(),
@@ -282,6 +291,8 @@ impl Agent {
 fn is_run_bound(error: &RuntimeError) -> bool {
     matches!(
         error,
-        RuntimeError::Cancelled | RuntimeError::DeadlineExceeded
+        RuntimeError::Cancelled
+            | RuntimeError::DeadlineExceeded
+            | RuntimeError::ModelBudgetExceeded(_)
     )
 }

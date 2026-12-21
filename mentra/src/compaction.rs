@@ -3,6 +3,7 @@ mod tests;
 
 mod archive;
 mod bounds;
+mod model;
 mod projection;
 
 use projection::{fit_input, summary_input};
@@ -11,8 +12,9 @@ pub(crate) use archive::archive_transcript;
 #[cfg(test)]
 pub(crate) use archive::cleanup_old_transcripts;
 pub use bounds::CompactionBounds;
+pub use model::CompactionModel;
 
-use std::{borrow::Cow, collections::HashSet, path::PathBuf, sync::Arc};
+use std::{borrow::Cow, collections::HashSet, path::PathBuf};
 
 use async_trait::async_trait;
 use regex::Regex;
@@ -22,8 +24,8 @@ use crate::{
     error::RuntimeError,
     provider::{
         CompactionInputItem, CompactionRequest as ProviderCompactionRequest,
-        CompactionResponse as ProviderCompactionResponse, Provider, ProviderError,
-        ProviderRequestOptions, Request, TokenUsage,
+        CompactionResponse as ProviderCompactionResponse, ProviderError, ProviderRequestOptions,
+        Request, TokenUsage,
     },
     transcript::{AgentTranscript, CompactionSummary, TranscriptItem, TranscriptKind},
 };
@@ -262,6 +264,9 @@ pub trait CompactionEngine: Send + Sync {
     /// Compacts `request.transcript`, or returns `Ok(None)` when there is
     /// nothing older than the continuation tail to summarize.
     ///
+    /// Use the supplied [`CompactionModel`] for every provider attempt.
+    /// Propagate a spent model budget without retrying.
+    ///
     /// **Honor [`request.bounds`](CompactionRequest::bounds).** They are the
     /// run's cancellation token and deadline, and an engine is the only thing
     /// that can act on them once a provider call is in flight. Call
@@ -273,14 +278,14 @@ pub trait CompactionEngine: Send + Sync {
     /// unable to cancel a compaction at all.
     async fn compact(
         &self,
-        provider: Arc<dyn Provider>,
+        provider: CompactionModel<'_>,
         request: CompactionRequest,
     ) -> Result<Option<CompactionOutcome>, RuntimeError>;
 }
 
 /// The default [`CompactionEngine`]: summarizes the compactable prefix of a
 /// transcript (locally via the provider's chat completion, or remotely via
-/// [`Provider::compact`] when supported), while keeping the continuation
+/// [`CompactionModel::compact`] when supported), while keeping the continuation
 /// tail and a bounded number of recent user turns and delegation results
 /// verbatim — including their opaque `details` — per the
 /// [`CompactionOutcome`] contract.
@@ -309,7 +314,7 @@ impl<T> CompactionPass<T> {
 impl CompactionEngine for StandardCompactionEngine {
     async fn compact(
         &self,
-        provider: Arc<dyn Provider>,
+        provider: CompactionModel<'_>,
         request: CompactionRequest,
     ) -> Result<Option<CompactionOutcome>, RuntimeError> {
         if request.transcript.is_empty() {
@@ -358,7 +363,7 @@ impl CompactionEngine for StandardCompactionEngine {
             CompactionMode::RemoteOnly => true,
         };
         let remote = if native {
-            match compact_remotely(provider.as_ref(), &request, &input).await {
+            match compact_remotely(provider, &request, &input).await {
                 Ok(pass) => pass.into_output(&mut provider_usage),
                 Err(RuntimeError::FailedToCompactHistory(
                     ProviderError::UnsupportedCapability(_),
@@ -484,7 +489,7 @@ const REMOTE_COMPACTION_INSTRUCTIONS: &str =
     "Compact this transcript into a continuity handoff that preserves delegated work.";
 
 async fn summarize_locally(
-    provider: Arc<dyn Provider>,
+    provider: CompactionModel<'_>,
     request: &CompactionRequest,
     input: &[CompactionInputItem],
     extracted: &ExtractedContext,
@@ -549,8 +554,7 @@ File paths, command outputs, and error messages should be quoted verbatim.";
             metadata: Cow::Owned(Default::default()),
             provider_request_options: request.provider_request_options.clone(),
         }))
-        .await?
-        .map_err(RuntimeError::FailedToCompactHistory)?;
+        .await??;
     let usage = response.usage;
     let text = response
         .content
@@ -579,7 +583,7 @@ fn unsupported_compaction() -> RuntimeError {
 }
 
 async fn compact_remotely(
-    provider: &dyn Provider,
+    provider: CompactionModel<'_>,
     request: &CompactionRequest,
     input: &[CompactionInputItem],
 ) -> Result<CompactionPass<Option<CompactionSummary>>, RuntimeError> {
@@ -597,8 +601,7 @@ async fn compact_remotely(
             metadata: Cow::Owned(Default::default()),
             provider_request_options: request.provider_request_options.clone(),
         }))
-        .await?
-        .map_err(RuntimeError::FailedToCompactHistory)?;
+        .await??;
     let ProviderCompactionResponse { output, usage } = response;
     Ok(CompactionPass {
         output: parse_remote_summary(output),

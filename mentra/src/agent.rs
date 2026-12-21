@@ -6,6 +6,8 @@ mod events;
 mod lifecycle;
 mod pending;
 mod pending_block;
+mod requests;
+pub(crate) use requests::ModelRequests;
 mod round_strategy;
 mod runner;
 mod snapshot;
@@ -129,6 +131,7 @@ pub struct Agent {
 /// views themselves are journaled independently for interruption recovery.
 struct ActiveRun {
     id: String,
+    requests: ModelRequests,
     summaries: Vec<crate::memory::MemoryRecord>,
 }
 

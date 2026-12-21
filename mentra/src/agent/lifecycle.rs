@@ -110,7 +110,7 @@ impl Agent {
         let tasks_before_run = self.tasks.clone();
         let rounds_before_run = self.rounds_since_task;
         let task_disk_state = self.capture_task_disk_state()?;
-        let run_id = self.start_run_checkpoint()?;
+        let run_id = self.start_run_checkpoint(options.model_budget())?;
         match start {
             RunStart::UserTurn(message) => self.memory.begin_run(run_id, message)?,
             RunStart::Replay(message) => self.memory.replay_run(run_id, message)?,

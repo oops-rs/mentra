@@ -67,7 +67,7 @@ pub use agent::{
 };
 pub use background::{BackgroundNotification, BackgroundTaskStatus, BackgroundTaskSummary};
 pub use compaction::{
-    CompactionBounds, CompactionEngine, CompactionMode, StandardCompactionEngine,
+    CompactionBounds, CompactionEngine, CompactionMode, CompactionModel, StandardCompactionEngine,
 };
 #[cfg(feature = "mcp-client")]
 pub use mcp::{

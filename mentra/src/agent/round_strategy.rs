@@ -190,9 +190,9 @@ impl<'a> RoundContext<'a> {
         self.rounds_completed
     }
 
-    /// The number of provider requests the run has issued so far, including
-    /// transient transport retries. This mirrors mentra's request counter, which
-    /// is not a pure logical-round counter.
+    /// Model attempts issued by this run, including in-run compaction,
+    /// transient retries and resends after a context overflow. These are the
+    /// attempts charged against [`crate::runtime::RunOptions::model_budget`].
     pub fn model_requests(&self) -> usize {
         self.model_requests
     }

@@ -2,6 +2,7 @@ mod projection;
 
 use std::{
     collections::BTreeMap,
+    sync::Arc,
     sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -12,8 +13,8 @@ use super::*;
 use crate::{
     ContentBlock, DelegationArtifact, DelegationKind, DelegationStatus, Message, ModelInfo, Role,
     provider::{
-        CompactionResponse, ProviderCapabilities, ProviderDescriptor, ProviderEventStream,
-        Response, TokenUsage, provider_event_stream_from_response,
+        CompactionResponse, Provider, ProviderCapabilities, ProviderDescriptor,
+        ProviderEventStream, Response, TokenUsage, provider_event_stream_from_response,
     },
 };
 
@@ -440,7 +441,7 @@ async fn compact_preserves_salvaged_details_and_lets_discarded_details_go_with_t
     };
 
     let outcome = StandardCompactionEngine
-        .compact(provider, request)
+        .compact(CompactionModel::new(provider.as_ref()), request)
         .await
         .expect("compaction should not error")
         .expect("compaction should produce an outcome");
@@ -581,7 +582,7 @@ async fn local_compaction_retains_every_reported_usage_field() {
 
     let outcome = StandardCompactionEngine
         .compact(
-            provider,
+            CompactionModel::new(provider.as_ref()),
             request_for(compactable_items(), "local-provider-usage", &model),
         )
         .await
@@ -618,7 +619,7 @@ async fn remote_compaction_retains_every_reported_usage_field() {
     request.mode = CompactionMode::RemoteOnly;
 
     let outcome = StandardCompactionEngine
-        .compact(provider, request)
+        .compact(CompactionModel::new(provider.as_ref()), request)
         .await
         .expect("remote compaction")
         .expect("compaction outcome");
@@ -674,7 +675,7 @@ async fn compaction_keeps_code_call_and_result_across_child_events() {
     items.extend(tail.iter().cloned());
     let preserved = StandardCompactionEngine
         .compact(
-            fixed_provider(&model),
+            CompactionModel::new(fixed_provider(&model).as_ref()),
             request_for(items, "code-tail", &model),
         )
         .await
@@ -693,7 +694,7 @@ async fn compaction_keeps_code_call_and_result_across_child_events() {
 
     let summarized = StandardCompactionEngine
         .compact(
-            fixed_provider(&model),
+            CompactionModel::new(fixed_provider(&model).as_ref()),
             request_for(tail.to_vec(), "code-tail-only", &model),
         )
         .await
@@ -732,7 +733,7 @@ async fn a_turn_pinned_by_a_tool_result_is_summarized_instead_of_refused() {
 
     let outcome = StandardCompactionEngine
         .compact(
-            fixed_provider(&model),
+            CompactionModel::new(fixed_provider(&model).as_ref()),
             request_for(items, "m5-split-turn", &model),
         )
         .await
@@ -770,7 +771,7 @@ async fn a_lone_user_turn_is_never_replaced_by_a_summary_of_itself() {
 
     let outcome = StandardCompactionEngine
         .compact(
-            fixed_provider(&model),
+            CompactionModel::new(fixed_provider(&model).as_ref()),
             request_for(items, "m5-lone-user", &model),
         )
         .await
@@ -803,7 +804,7 @@ async fn files_touched_accumulate_across_successive_compactions() {
 
     let outcome = StandardCompactionEngine
         .compact(
-            fixed_provider(&model),
+            CompactionModel::new(fixed_provider(&model).as_ref()),
             request_for(items, "m5-cumulative-files", &model),
         )
         .await
@@ -919,7 +920,9 @@ async fn a_cancelled_compaction_gives_up_without_waiting_for_the_provider() {
     });
 
     let started = tokio::time::Instant::now();
-    let result = StandardCompactionEngine.compact(provider, request).await;
+    let result = StandardCompactionEngine
+        .compact(CompactionModel::new(provider.as_ref()), request)
+        .await;
     canceller.await.expect("canceller task");
 
     assert!(
@@ -954,7 +957,9 @@ async fn an_expired_deadline_stops_a_compaction_before_it_reaches_the_provider()
         deadline: Some(SystemTime::now() - std::time::Duration::from_secs(1)),
     };
 
-    let result = StandardCompactionEngine.compact(provider, request).await;
+    let result = StandardCompactionEngine
+        .compact(CompactionModel::new(provider.as_ref()), request)
+        .await;
 
     assert!(
         matches!(result, Err(RuntimeError::DeadlineExceeded)),
@@ -982,7 +987,10 @@ async fn unbounded_compaction_is_unchanged() {
     assert!(request.bounds.deadline.is_none());
 
     let outcome = StandardCompactionEngine
-        .compact(fixed_provider(&model), request)
+        .compact(
+            CompactionModel::new(fixed_provider(&model).as_ref()),
+            request,
+        )
         .await
         .expect("an unbounded compaction should not error")
         .expect("an outcome");

@@ -111,7 +111,7 @@ async fn both_summarizers_receive_only_visible_blocks_and_matching_tool_evidence
     let request = request_for(items, "visibility", &model);
     let outcome = StandardCompactionEngine
         .compact(
-            provider.clone(),
+            CompactionModel::new(provider.as_ref()),
             CompactionRequest {
                 mode: CompactionMode::PreferRemote,
                 ..request
@@ -231,7 +231,7 @@ async fn bounded_summary_is_the_same_valid_json_for_remote_and_local_fallback() 
     request.mode = CompactionMode::PreferRemote;
     request.summary_max_input_chars = 320;
     let result = StandardCompactionEngine
-        .compact(provider.clone(), request)
+        .compact(CompactionModel::new(provider.as_ref()), request)
         .await
         .unwrap();
     assert!(result.is_some());
@@ -290,7 +290,7 @@ async fn an_unrepresentable_envelope_skips_both_providers_and_the_archive() {
     let archive = request.transcript_dir.clone().unwrap();
     assert!(
         StandardCompactionEngine
-            .compact(provider.clone(), request)
+            .compact(CompactionModel::new(provider.as_ref()), request)
             .await
             .unwrap()
             .is_none()
