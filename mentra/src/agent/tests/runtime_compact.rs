@@ -19,7 +19,7 @@ use crate::{
     compaction::{CompactionExecutionMode, CompactionMode},
     error::RuntimeError,
     provider::{CompactionInputItem, CompactionResponse, ProviderCapabilities, Request},
-    runtime::{ProviderRetry, RunOptions, Runtime},
+    runtime::{ProviderRetry, RunOptions, Runtime, VolatileRuntimeStore},
     tool::{
         ToolContext, ToolDefinition, ToolDurability, ToolExecutor, ToolOutput, ToolSideEffectLevel,
         ToolSpec,
@@ -1813,7 +1813,7 @@ impl crate::provider::Provider for AnswersOnceThenBlocksProvider {
 
     async fn stream(
         &self,
-        _request: Request<'_>,
+        request: Request<'_>,
     ) -> Result<crate::provider::ProviderEventStream, ProviderError> {
         if self.requests.fetch_add(1, Ordering::SeqCst) == 0 {
             return Ok(crate::provider::provider_event_stream_from_response(
@@ -1827,6 +1827,16 @@ impl crate::provider::Provider for AnswersOnceThenBlocksProvider {
                 },
             ));
         }
+        // A regular second turn could stall too. Only the summarizer gets
+        // the completed exchange without the protected user turn.
+        let includes = |text: &str| {
+            request
+                .messages
+                .iter()
+                .any(|m| message_text(m).contains(text))
+        };
+        assert!(includes("first response"));
+        assert!(!includes("second turn"));
         std::future::pending().await
     }
 }
@@ -1878,9 +1888,11 @@ impl crate::provider::Provider for AnswersOnceThenCancelsProvider {
 fn compacting_agent<P: crate::provider::Provider + 'static>(
     provider: P,
     model: crate::ModelInfo,
-    label: &str,
 ) -> crate::Agent {
     let runtime = Runtime::empty_builder()
+        // These tests bound a stalled summarizer. A disk checkpoint can
+        // consume the run's entire deadline before that call even starts.
+        .with_store(VolatileRuntimeStore::new())
         .with_provider_instance(provider)
         .build()
         .expect("build runtime");
@@ -1891,7 +1903,6 @@ fn compacting_agent<P: crate::provider::Provider + 'static>(
             AgentConfig {
                 compaction: CompactionConfig {
                     auto_compact_threshold_tokens: Some(1),
-                    transcript_dir: temp_dir(label),
                     ..Default::default()
                 },
                 ..Default::default()
@@ -1913,7 +1924,6 @@ async fn cancelling_a_run_stops_a_compaction_already_in_flight() {
             requests: Arc::clone(&requests),
         },
         model,
-        "cancel-in-flight-compaction",
     );
 
     // One completed exchange, so the next turn has something older than its
@@ -1972,7 +1982,6 @@ async fn a_deadline_reached_during_compaction_ends_the_run() {
             requests: Arc::clone(&requests),
         },
         model,
-        "deadline-during-compaction",
     );
 
     agent
@@ -1980,21 +1989,20 @@ async fn a_deadline_reached_during_compaction_ends_the_run() {
         .await
         .expect("first turn");
 
-    // Real time, deliberately: the deadline is a `SystemTime`, which
-    // `start_paused` does not virtualize. The margin is generous on purpose —
-    // the deadline has to outlast this run's setup (checkpoint and journal
-    // writes) so that the round-boundary check passes and the compaction is
-    // actually reached, which is the thing under test. The run does not wait
-    // it out: the summarizer never answers, so the deadline is what ends it.
-    let result = agent
-        .run(
+    // The run deadline uses SystemTime, which Tokio cannot pause. Bound
+    // the test separately in case the provider call stops observing it.
+    let result = tokio::time::timeout(
+        Duration::from_secs(5),
+        agent.run(
             vec![ContentBlock::text("second turn")],
             RunOptions {
                 deadline: Some(SystemTime::now() + Duration::from_secs(2)),
                 ..Default::default()
             },
-        )
-        .await;
+        ),
+    )
+    .await
+    .expect("the run deadline must interrupt the summarizer");
 
     assert!(
         matches!(result, Err(RuntimeError::DeadlineExceeded)),
@@ -2027,7 +2035,6 @@ async fn a_cancellation_between_compaction_attempts_ends_the_run_instead_of_degr
             cancellation: cancellation.clone(),
         },
         model,
-        "cancel-between-attempts",
     );
 
     agent
