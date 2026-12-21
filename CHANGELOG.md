@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.39.1 — 2026-12-21
+
+This patch restores Rust 1.88 builds with Tokio 1.55 and reduces the runtime
+and benchmark dependency sets. The default transports, SQLite support, public
+features and persisted journal format are unchanged. `mentra-provider` stays
+at 0.11.1.
+
+### Rust 1.88 compatibility
+
+Mentra now lets Tokio use its standard synchronization backend by default.
+[Tokio 1.55](https://github.com/tokio-rs/tokio/blob/tokio-1.55.0/tokio/Cargo.toml#L91)
+selects `parking_lot` 0.13 when that optional feature is enabled. That release
+requires Rust 1.95. Hosts can still opt in on a compatible toolchain.
+If a Rust 1.88 build still resolves it, use `cargo tree -e features -i tokio`
+to locate other dependencies enabling the feature.
+
+### Dependency changes
+
+- Keep bundled SQLite and full-text search. Drop the unused statement cache.
+- Use OS randomness directly for session nonces and OAuth. The session ID
+  format is unchanged. OAuth reports random-source failures through its I/O
+  error variant. WebSocket builds still use `rand` through Tungstenite.
+- Scope direct `base64` and `jiff` imports to OAuth and `libc` to Unix.
+  The provider crate still uses `base64` and `jiff`.
+- Slim the Criterion development dependency. The long-session benchmarks now
+  release the original runtime before resuming and keep fixture preparation
+  outside the resume and search measurements.
+
+See [Choosing Cargo features](https://github.com/oops-rs/mentra/blob/v0.39.1/mentra/README.md#choosing-cargo-features)
+for an HTTP-only transport configuration that retains SQLite sessions.
+
 ## 0.39.0 — 2026-12-20
 
 Mentra now preserves the original conversation tree across compaction. Hosts
