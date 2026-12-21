@@ -21,7 +21,8 @@ readme = "README.md"
 # without it does not fall back to HTTP — asking for a transport that is not
 # compiled in is a configuration error, and `stream_response` says so.
 [features]
-default = ["responses-websocket"]
+default = ["responses-websocket", "responses-zstd"]
+responses-zstd = ["dep:zstd"]
 responses-websocket = [
     "dep:rustls",
     "dep:tokio-tungstenite",
@@ -52,4 +53,4 @@ url = "2.5"
 webpki-roots = { version = "1", optional = true }
 # Responses only encodes request bodies, so it needs no legacy decoder or
 # dictionary builder.
-zstd = { version = "0.14.3", default-features = false }
+zstd = { version = "0.14.3", default-features = false, optional = true }

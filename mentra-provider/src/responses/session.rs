@@ -11,6 +11,7 @@ use tokio::sync::oneshot;
 use tokio::sync::oneshot::error::TryRecvError;
 use url::Url;
 
+use super::encoding::HttpEncoding;
 use crate::CompactionRequest;
 use crate::CompactionResponse;
 use crate::CredentialSource;
@@ -30,7 +31,6 @@ use crate::RequestFields;
 use crate::Response;
 use crate::ResponsesTransport;
 use crate::SessionRequestOptions;
-use crate::request::ResponsesRequestCompression;
 use crate::request_fields::body_with_request_fields;
 use crate::stream::receive_while_open;
 #[cfg(feature = "responses-websocket")]
@@ -556,7 +556,12 @@ where
                 .responses
                 .previous_response_id = self.state.latest_response_id();
         }
-        let compression = request.provider_request_options.responses.compression;
+        let compression = match transport {
+            ResponsesTransport::HttpSse => {
+                HttpEncoding::try_from(request.provider_request_options.responses.compression)?
+            }
+            ResponsesTransport::WebSocket => HttpEncoding::Json,
+        };
         let request = ResponsesRequest::try_from_request_with_provider(
             request,
             provider_name,
@@ -592,7 +597,7 @@ where
     async fn stream_http_response(
         &self,
         mut request: ResponsesRequest,
-        compression: ResponsesRequestCompression,
+        compression: HttpEncoding,
         credentials: &ProviderCredentials,
         session: &SessionRequestOptions,
         state_mode: crate::ResponsesStateMode,
@@ -791,7 +796,7 @@ where
     async fn send_http_responses_request(
         &self,
         request: &ResponsesRequest,
-        compression: ResponsesRequestCompression,
+        compression: HttpEncoding,
         credentials: &ProviderCredentials,
         session: &SessionRequestOptions,
     ) -> Result<reqwest::Response, ProviderError> {
@@ -805,29 +810,11 @@ where
             .header(reqwest::header::ACCEPT, "text/event-stream");
 
         let request = body_with_request_fields(request, &self.request_fields)?;
-        match compression {
-            ResponsesRequestCompression::None => request_builder
-                .json(&request)
-                .send()
-                .await
-                .map_err(ProviderError::transport),
-            ResponsesRequestCompression::Zstd => {
-                let body = serde_json::to_vec(&request).map_err(ProviderError::Serialize)?;
-                let compressed =
-                    zstd::stream::encode_all(std::io::Cursor::new(body), 3).map_err(|error| {
-                        ProviderError::InvalidRequest(format!(
-                            "failed to compress responses request: {error}"
-                        ))
-                    })?;
-                request_builder
-                    .header(reqwest::header::CONTENT_ENCODING, "zstd")
-                    .header(reqwest::header::CONTENT_TYPE, "application/json")
-                    .body(compressed)
-                    .send()
-                    .await
-                    .map_err(ProviderError::transport)
-            }
-        }
+        compression
+            .apply(request_builder, &request)?
+            .send()
+            .await
+            .map_err(ProviderError::transport)
     }
 
     /// Forwards `stream` and records the chain head. A websocket response

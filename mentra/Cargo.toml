@@ -19,7 +19,8 @@ categories = ["asynchronous", "development-tools"]
 # left to mentra-provider's own default (which is why the dependency below sets
 # `default-features = false`) so a host that only ever streams over HTTP+SSE can
 # turn it off here and drop tokio-tungstenite from its tree.
-default = ["responses-websocket", "store-sqlite"]
+default = ["responses-websocket", "store-sqlite", "responses-zstd"]
+responses-zstd = ["mentra-provider/responses-zstd"]
 responses-websocket = ["mentra-provider/responses-websocket"]
 # Default-on for the same reason as the websocket transport: every caller who
 # linked mentra before this feature existed had the SQLite store, and an
