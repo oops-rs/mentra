@@ -174,8 +174,11 @@ impl BackgroundTaskManager {
         };
         // Reserve the ID in the store before launching work that can outlive
         // this runtime and report its result after another runtime resumes.
-        self.inner
-            .store
+        let writer = lease
+            .as_ref()
+            .map_or(&self.inner.store, |claim| &claim.store)
+            .clone();
+        writer
             .upsert_background_task(agent_id, &summary, NOTIFICATION_ACKED)
             .map_err(|error| format!("Could not save background task {task_id}: {error}"))?;
 
@@ -206,7 +209,7 @@ impl BackgroundTaskManager {
         let executor = self.inner.executor.clone();
         tokio::spawn(async move {
             let completed = execute_task(task_id, request, executor).await;
-            manager.finish_task(&agent_id, completed);
+            manager.finish_task(&agent_id, completed, writer.as_ref());
             // No second writer may recover this job while its executor
             // can still publish a result, even after its Agent was dropped.
             drop(lease);
@@ -298,7 +301,12 @@ impl BackgroundTaskManager {
             .join("\n"))
     }
 
-    fn finish_task(&self, agent_id: &str, completed: CompletedBackgroundTask) {
+    fn finish_task(
+        &self,
+        agent_id: &str,
+        completed: CompletedBackgroundTask,
+        writer: &dyn RuntimeStore,
+    ) {
         let summary = BackgroundTaskSummary {
             id: completed.id.clone(),
             command: completed.command.clone(),
@@ -306,6 +314,12 @@ impl BackgroundTaskManager {
             status: completed.status.clone(),
             output_preview: Some(completed.output_preview.clone()),
         };
+        if matches!(
+            writer.upsert_background_task(agent_id, &summary, NOTIFICATION_PENDING),
+            Err(crate::error::RuntimeError::LeaseUnavailable(_))
+        ) {
+            return;
+        }
         let (observer, tasks) = {
             let mut state = self
                 .inner
@@ -320,10 +334,7 @@ impl BackgroundTaskManager {
             }
             (agent.observer.clone(), agent.tasks.clone())
         };
-        let _ = self
-            .inner
-            .store
-            .upsert_background_task(agent_id, &summary, NOTIFICATION_PENDING);
+
         let status = summary.status.to_string();
         let _ = self
             .inner

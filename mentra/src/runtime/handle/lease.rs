@@ -5,7 +5,7 @@ use super::{Arc, Duration, RuntimeError, RuntimeHandle, RuntimeStore};
 use crate::runtime::{LoadedAgentState, next_id};
 
 pub(crate) struct AgentLease {
-    store: Arc<dyn RuntimeStore>,
+    pub(crate) store: Arc<dyn RuntimeStore>,
     key: String,
     owner: String,
 }
@@ -28,6 +28,7 @@ impl RuntimeHandle {
                 "Agent '{id}' already has a writer"
             )));
         }
+        let store = store.bind_writer(&key, &owner);
         self.lease = Some(Arc::new(AgentLease { store, key, owner }));
         Ok(self)
     }

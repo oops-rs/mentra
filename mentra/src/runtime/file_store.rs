@@ -107,6 +107,7 @@ const SCHEMA_VERSION: u32 = 1;
 /// and what is deliberately kept volatile or refused.
 #[derive(Clone)]
 pub struct FileRuntimeStore {
+    writer: Option<super::store::WriteClaim>,
     root: PathBuf,
     /// In-process subsystems (tasks, teams, background jobs, leases) — the
     /// volatile store already implements exactly the behavior this store
@@ -131,6 +132,7 @@ impl FileRuntimeStore {
     pub fn new(root: impl Into<PathBuf>) -> Self {
         Self {
             root: root.into(),
+            writer: None,
             volatile: VolatileRuntimeStore::new(),
             transcript_logs: Arc::new(Mutex::new(HashMap::new())),
             rules_state: Arc::new(Mutex::new(rules::RulesState::default())),

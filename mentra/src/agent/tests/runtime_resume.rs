@@ -106,6 +106,19 @@ fn failed_admission_releases_the_claim_and_old_drop_cannot_unlock_a_successor() 
     clear_leases(&store);
     let second = build(BuiltinProvider::Anthropic);
     let current = second.resume_agent(&id).unwrap();
+    for write in [
+        old.persist_agent_record(),
+        old.runtime
+            .store()
+            .save_agent_memory(&id, old.memory.state()),
+        old.runtime.store().start_run(&id).map(drop),
+    ] {
+        assert!(matches!(
+            write,
+            Err(crate::error::RuntimeError::LeaseUnavailable(_))
+        ));
+    }
+    current.persist_agent_record().unwrap();
     drop(old);
     assert!(matches!(
         first.resume_agent(&id),
@@ -113,6 +126,22 @@ fn failed_admission_releases_the_claim_and_old_drop_cannot_unlock_a_successor() 
     ));
     drop(current);
     first.resume_agent(&id).unwrap();
+}
+
+#[test]
+fn reset_revokes_a_volatile_writer() {
+    let store = crate::runtime::VolatileRuntimeStore::new();
+    let mock = crate::test::MockRuntime::builder()
+        .with_store(store.clone())
+        .build()
+        .unwrap();
+    let stale = mock.runtime().spawn("old", mock.model()).unwrap();
+    store.reset();
+    assert!(matches!(
+        stale.persist_agent_record(),
+        Err(crate::error::RuntimeError::LeaseUnavailable(_))
+    ));
+    assert!(store.list_agents().unwrap().is_empty());
 }
 
 #[tokio::test]

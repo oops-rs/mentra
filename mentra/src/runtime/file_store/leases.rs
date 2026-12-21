@@ -28,7 +28,31 @@ pub(super) struct HeldLease {
     _file: File,
 }
 
+impl FileRuntimeStore {
+    pub(super) fn check_writer(&self) -> Result<(), RuntimeError> {
+        if let Some(writer) = &self.writer
+            && !lock_unpoisoned(&self.held_leases)
+                .get(&writer.key)
+                .is_some_and(|entry| entry.owner == writer.owner)
+        {
+            return Err(writer.lost());
+        }
+        Ok(())
+    }
+}
+
 impl LeaseStore for FileRuntimeStore {
+    fn bind_writer(
+        &self,
+        key: &str,
+        owner: &str,
+    ) -> std::sync::Arc<dyn crate::runtime::RuntimeStore> {
+        std::sync::Arc::new(Self {
+            writer: Some(super::super::store::WriteClaim::new(key, owner)),
+            ..self.clone()
+        })
+    }
+
     fn acquire_lease(&self, key: &str, owner: &str, _ttl: Duration) -> Result<bool, RuntimeError> {
         let mut held = lock_unpoisoned(&self.held_leases);
         // Matches the SQLite store: an existing lease refuses every

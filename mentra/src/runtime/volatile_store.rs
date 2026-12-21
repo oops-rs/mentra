@@ -113,6 +113,7 @@ struct VolatileState {
 /// is retained across multiple runs.
 #[derive(Clone)]
 pub struct VolatileRuntimeStore {
+    writer: Option<super::store::WriteClaim>,
     state: Arc<Mutex<VolatileState>>,
 }
 
@@ -122,6 +123,7 @@ impl VolatileRuntimeStore {
     /// module docs for the retained-store alternative.
     pub fn new() -> Self {
         Self {
+            writer: None,
             state: Arc::new(Mutex::new(VolatileState::default())),
         }
     }
@@ -147,6 +149,21 @@ impl VolatileRuntimeStore {
     #[cfg(test)]
     pub(crate) fn recovery_preparations(&self) -> usize {
         self.lock().recovery_preparations
+    }
+
+    fn writer_lock(&self) -> Result<MutexGuard<'_, VolatileState>, RuntimeError> {
+        let state = self.lock();
+        if let Some(writer) = &self.writer
+            && !state.leases.get(&writer.key).is_some_and(|entry| {
+                entry.owner == writer.owner
+                    && entry
+                        .expires_at
+                        .is_none_or(|deadline| deadline > Instant::now())
+            })
+        {
+            return Err(writer.lost());
+        }
+        Ok(state)
     }
 
     fn lock(&self) -> MutexGuard<'_, VolatileState> {
@@ -184,7 +201,7 @@ impl AgentStore for VolatileRuntimeStore {
         record: &PersistedAgentRecord,
         memory: &AgentMemoryState,
     ) -> Result<(), RuntimeError> {
-        let mut state = self.lock();
+        let mut state = self.writer_lock()?;
         if !state.agents.contains_key(&record.id) {
             state.agent_order.push(record.id.clone());
         }
@@ -194,7 +211,7 @@ impl AgentStore for VolatileRuntimeStore {
     }
 
     fn save_agent_record(&self, record: &PersistedAgentRecord) -> Result<(), RuntimeError> {
-        let mut state = self.lock();
+        let mut state = self.writer_lock()?;
         #[cfg(test)]
         if std::mem::take(&mut state.fail_next_agent_record_save) {
             return Err(RuntimeError::Store(
@@ -213,7 +230,7 @@ impl AgentStore for VolatileRuntimeStore {
         agent_id: &str,
         memory: &AgentMemoryState,
     ) -> Result<(), RuntimeError> {
-        self.lock()
+        self.writer_lock()?
             .agent_memory
             .insert(agent_id.to_string(), memory.clone());
         Ok(())
@@ -225,7 +242,7 @@ impl AgentStore for VolatileRuntimeStore {
         _base_revision: u64,
         memory: &AgentMemoryState,
     ) -> Result<(), RuntimeError> {
-        let mut state = self.lock();
+        let mut state = self.writer_lock()?;
         let saved = state.agent_memory.get_mut(agent_id).ok_or_else(|| {
             RuntimeError::Store(format!("missing preview base for agent '{agent_id}'"))
         })?;
@@ -252,7 +269,7 @@ impl AgentStore for VolatileRuntimeStore {
     }
 
     fn link_turn(&self, parent: &crate::TurnId, child: &crate::TurnId) -> Result<(), RuntimeError> {
-        self.lock()
+        self.writer_lock()?
             .delegated_turns
             .entry(parent.clone())
             .or_default()
@@ -283,7 +300,7 @@ impl AgentStore for VolatileRuntimeStore {
     }
 
     fn archive_accounting(&self, checkpoint: &crate::TurnAccounting) -> Result<(), RuntimeError> {
-        self.lock()
+        self.writer_lock()?
             .archived_accounting
             .insert(checkpoint.turn_id.clone(), checkpoint.clone());
         Ok(())
@@ -354,7 +371,7 @@ impl AgentStore for VolatileRuntimeStore {
 
 impl RunStore for VolatileRuntimeStore {
     fn start_run(&self, _agent_id: &str) -> Result<String, RuntimeError> {
-        let mut state = self.lock();
+        let mut state = self.writer_lock()?;
         state.next_run_id += 1;
         let run_id = format!("volatile-run-{}", state.next_run_id);
         state.runs.insert(
@@ -375,7 +392,7 @@ impl RunStore for VolatileRuntimeStore {
     ) -> Result<(), RuntimeError> {
         // Matches the default store's UPDATE-affecting-zero-rows behavior:
         // updating an unknown run id is a silent no-op, not an error.
-        let mut state = self.lock();
+        let mut state = self.writer_lock()?;
         if let Some(run) = state.runs.get_mut(run_id) {
             run.state = run_state.to_string();
             run.error = error.map(str::to_string);
@@ -407,6 +424,17 @@ impl AuditStore for VolatileRuntimeStore {
 }
 
 impl LeaseStore for VolatileRuntimeStore {
+    fn bind_writer(
+        &self,
+        key: &str,
+        owner: &str,
+    ) -> std::sync::Arc<dyn crate::runtime::RuntimeStore> {
+        std::sync::Arc::new(Self {
+            writer: Some(super::store::WriteClaim::new(key, owner)),
+            ..self.clone()
+        })
+    }
+
     fn acquire_lease(&self, key: &str, owner: &str, ttl: Duration) -> Result<bool, RuntimeError> {
         let mut state = self.lock();
         let now = Instant::now();

@@ -214,11 +214,37 @@ pub trait AuditStore: Send + Sync {
     ) -> Result<(), RuntimeError>;
 }
 
+/// The identity persisted alongside a writer. The store keeps this on a
+/// private clone so two runtimes can safely use the same underlying store.
+#[derive(Debug, Clone)]
+pub(crate) struct WriteClaim {
+    pub key: String,
+    pub owner: String,
+}
+
+impl WriteClaim {
+    pub fn new(key: &str, owner: &str) -> Self {
+        Self {
+            key: key.to_owned(),
+            owner: owner.to_owned(),
+        }
+    }
+
+    pub fn lost(&self) -> RuntimeError {
+        RuntimeError::LeaseUnavailable(format!("Lost write access to '{}'", self.key))
+    }
+}
+
 /// Persistence backend for runtime leases.
 ///
 /// Leases coordinate exclusive ownership when multiple runtime processes may try
 /// to resume the same persisted agents.
 pub trait LeaseStore: Send + Sync {
+    /// Bind the acquired owner to a private writer sharing this store.
+    /// Journal mutations must reject a superseded owner at commit time.
+    #[doc(hidden)]
+    fn bind_writer(&self, key: &str, owner: &str) -> std::sync::Arc<dyn RuntimeStore>;
+
     /// A TTL of [`Duration::MAX`] holds the claim until its owner releases
     /// it or is known to have died. A live writer must not time out.
     fn acquire_lease(&self, key: &str, owner: &str, ttl: Duration) -> Result<bool, RuntimeError>;

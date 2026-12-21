@@ -258,21 +258,22 @@ impl BackgroundStore for SqliteRuntimeStore {
         task: &BackgroundTaskSummary,
         notification_state: i64,
     ) -> Result<(), RuntimeError> {
-        let conn = self.open()?;
-        conn.execute(
-            r#"
-            INSERT INTO background_jobs (agent_id, id, payload_json, notification_state, notification_seq, created_at, updated_at)
-            VALUES (?1, ?2, ?3, ?4, (SELECT COALESCE(MAX(notification_seq), 0) + 1 FROM background_jobs), ?5, ?5)
-            ON CONFLICT(agent_id, id) DO UPDATE SET
-                payload_json = excluded.payload_json,
-                notification_state = excluded.notification_state,
-                notification_seq = excluded.notification_seq,
-                updated_at = excluded.updated_at
-            "#,
-            params![agent_id, task.id, to_json(task)?, notification_state, now_secs()],
-        )
-        .map_err(sqlite_error)?;
-        Ok(())
+        self.write(|conn| {
+            conn.execute(
+                r#"
+                INSERT INTO background_jobs (agent_id, id, payload_json, notification_state, notification_seq, created_at, updated_at)
+                VALUES (?1, ?2, ?3, ?4, (SELECT COALESCE(MAX(notification_seq), 0) + 1 FROM background_jobs), ?5, ?5)
+                ON CONFLICT(agent_id, id) DO UPDATE SET
+                    payload_json = excluded.payload_json,
+                    notification_state = excluded.notification_state,
+                    notification_seq = excluded.notification_seq,
+                    updated_at = excluded.updated_at
+                "#,
+                params![agent_id, task.id, to_json(task)?, notification_state, now_secs()],
+            )
+            .map_err(sqlite_error)?;
+            Ok(())
+        })
     }
 
     fn drain_background_notifications(
@@ -372,6 +373,7 @@ impl BackgroundStore for SqliteRuntimeStore {
 #[derive(Clone)]
 /// SQLite-backed [`RuntimeStore`](crate::runtime::RuntimeStore) implementation used by default.
 pub struct SqliteRuntimeStore {
+    writer: Option<super::store::WriteClaim>,
     path: PathBuf,
 }
 
@@ -424,12 +426,50 @@ impl SqliteRuntimeStore {
 
     /// Creates a SQLite runtime store at the provided path.
     pub fn new(path: impl Into<PathBuf>) -> Self {
-        Self { path: path.into() }
+        Self {
+            path: path.into(),
+            writer: None,
+        }
     }
 
     /// Returns the SQLite database path for the store.
     pub fn path(&self) -> &Path {
         self.path.as_path()
+    }
+
+    pub(super) fn for_writer(&self, key: &str, owner: &str) -> Self {
+        Self {
+            writer: Some(super::store::WriteClaim::new(key, owner)),
+            ..self.clone()
+        }
+    }
+
+    /// Check the owner after BEGIN IMMEDIATE. A replacement cannot acquire
+    /// the write lock between validation and the commit.
+    fn write<T>(
+        &self,
+        f: impl FnOnce(&Connection) -> Result<T, RuntimeError>,
+    ) -> Result<T, RuntimeError> {
+        let mut conn = self.open()?;
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(sqlite_error)?;
+        if let Some(writer) = &self.writer {
+            let held: bool = tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM leases
+                     WHERE key = ?1 AND owner = ?2 AND expires_at > ?3)",
+                    params![writer.key, writer.owner, now_secs()],
+                    |row| row.get(0),
+                )
+                .map_err(sqlite_error)?;
+            if !held {
+                return Err(writer.lost());
+            }
+        }
+        let result = f(&tx)?;
+        tx.commit().map_err(sqlite_error)?;
+        Ok(result)
     }
 
     fn open(&self) -> Result<Connection, RuntimeError> {
@@ -848,22 +888,14 @@ impl AgentStore for SqliteRuntimeStore {
         record: &PersistedAgentRecord,
         memory: &AgentMemoryState,
     ) -> Result<(), RuntimeError> {
-        let mut conn = self.open()?;
-        let tx = conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(sqlite_error)?;
-        self.write_agent(&tx, record)?;
-        self.write_agent_memory(&tx, &record.id, memory)?;
-        tx.commit().map_err(sqlite_error)
+        self.write(|conn| {
+            self.write_agent(conn, record)?;
+            self.write_agent_memory(conn, &record.id, memory)
+        })
     }
 
     fn save_agent_record(&self, record: &PersistedAgentRecord) -> Result<(), RuntimeError> {
-        let mut conn = self.open()?;
-        let tx = conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(sqlite_error)?;
-        self.write_agent(&tx, record)?;
-        tx.commit().map_err(sqlite_error)
+        self.write(|conn| self.write_agent(conn, record))
     }
 
     fn save_agent_memory(
@@ -871,12 +903,7 @@ impl AgentStore for SqliteRuntimeStore {
         agent_id: &str,
         memory: &AgentMemoryState,
     ) -> Result<(), RuntimeError> {
-        let mut conn = self.open()?;
-        let tx = conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(sqlite_error)?;
-        self.write_agent_memory(&tx, agent_id, memory)?;
-        tx.commit().map_err(sqlite_error)
+        self.write(|conn| self.write_agent_memory(conn, agent_id, memory))
     }
 
     fn save_pending_turn(
@@ -885,30 +912,34 @@ impl AgentStore for SqliteRuntimeStore {
         base_revision: u64,
         memory: &AgentMemoryState,
     ) -> Result<(), RuntimeError> {
-        let preview = Preview::capture(base_revision, memory)?;
-        let written = self
-            .open()?
-            .execute(
-                "INSERT INTO agent_pending_turn (agent_id, pending_json)
+        self.write(|conn| {
+            let preview = Preview::capture(base_revision, memory)?;
+            let written = conn
+                .execute(
+                    "INSERT INTO agent_pending_turn (agent_id, pending_json)
              SELECT agent_id, ?2 FROM agent_memory WHERE agent_id = ?1 AND revision = ?3
              ON CONFLICT(agent_id) DO UPDATE SET pending_json = excluded.pending_json",
-                params![agent_id, to_json(&preview)?, base_revision as i64],
-            )
-            .map_err(sqlite_error)?;
-        if written == 0 {
-            return Err(RuntimeError::Store(format!(
-                "missing preview base for agent '{agent_id}'"
-            )));
-        }
-        Ok(())
+                    params![agent_id, to_json(&preview)?, base_revision as i64],
+                )
+                .map_err(sqlite_error)?;
+            if written == 0 {
+                return Err(RuntimeError::Store(format!(
+                    "missing preview base for agent '{agent_id}'"
+                )));
+            }
+            Ok(())
+        })
     }
 
     fn link_turn(&self, parent: &crate::TurnId, child: &crate::TurnId) -> Result<(), RuntimeError> {
-        self.open()?.execute(
-            "INSERT OR IGNORE INTO turn_delegations (agent_id,entry_id,child_json) VALUES (?1,?2,?3)",
-            params![parent.agent_id,parent.entry_id.as_str(),to_json(child)?],
-        ).map_err(sqlite_error)?;
-        Ok(())
+        self.write(|conn| {
+            conn.execute(
+                "INSERT OR IGNORE INTO turn_delegations (agent_id,entry_id,child_json) VALUES (?1,?2,?3)",
+                params![parent.agent_id, parent.entry_id.as_str(), to_json(child)?],
+            )
+            .map_err(sqlite_error)?;
+            Ok(())
+        })
     }
 
     fn delegated_turns(&self, parent: &crate::TurnId) -> Result<Vec<crate::TurnId>, RuntimeError> {
@@ -941,12 +972,15 @@ impl AgentStore for SqliteRuntimeStore {
     }
 
     fn archive_accounting(&self, checkpoint: &crate::TurnAccounting) -> Result<(), RuntimeError> {
-        let id = &checkpoint.turn_id;
-        self.open()?.execute(
-            "INSERT OR REPLACE INTO turn_accounting (agent_id, entry_id, checkpoint) VALUES (?1, ?2, ?3)",
-            params![id.agent_id, id.entry_id.as_str(), to_json(checkpoint)?],
-        ).map_err(sqlite_error)?;
-        Ok(())
+        self.write(|conn| {
+            let id = &checkpoint.turn_id;
+            conn.execute(
+                "INSERT OR REPLACE INTO turn_accounting (agent_id, entry_id, checkpoint) VALUES (?1, ?2, ?3)",
+                params![id.agent_id, id.entry_id.as_str(), to_json(checkpoint)?],
+            )
+            .map_err(sqlite_error)?;
+            Ok(())
+        })
     }
 
     fn archived_accounting(
@@ -1034,14 +1068,15 @@ impl AgentStore for SqliteRuntimeStore {
 
 impl RunStore for SqliteRuntimeStore {
     fn start_run(&self, agent_id: &str) -> Result<String, RuntimeError> {
-        let run_id = next_id("run");
-        let conn = self.open()?;
-        conn.execute(
-            "INSERT INTO agent_runs (id, agent_id, state, error, created_at, updated_at) VALUES (?1, ?2, 'running', NULL, ?3, ?3)",
-            params![run_id, agent_id, now_secs()],
-        )
-        .map_err(sqlite_error)?;
-        Ok(run_id)
+        self.write(|conn| {
+            let run_id = next_id("run");
+            conn.execute(
+                "INSERT INTO agent_runs (id, agent_id, state, error, created_at, updated_at) VALUES (?1, ?2, 'running', NULL, ?3, ?3)",
+                params![run_id, agent_id, now_secs()],
+            )
+            .map_err(sqlite_error)?;
+            Ok(run_id)
+        })
     }
 
     fn update_run_state(
@@ -1050,13 +1085,14 @@ impl RunStore for SqliteRuntimeStore {
         state: &str,
         error: Option<&str>,
     ) -> Result<(), RuntimeError> {
-        let conn = self.open()?;
-        conn.execute(
-            "UPDATE agent_runs SET state = ?2, error = ?3, updated_at = ?4 WHERE id = ?1",
-            params![run_id, state, error, now_secs()],
-        )
-        .map_err(sqlite_error)?;
-        Ok(())
+        self.write(|conn| {
+            conn.execute(
+                "UPDATE agent_runs SET state = ?2, error = ?3, updated_at = ?4 WHERE id = ?1",
+                params![run_id, state, error, now_secs()],
+            )
+            .map_err(sqlite_error)?;
+            Ok(())
+        })
     }
 
     fn finish_run(&self, run_id: &str) -> Result<(), RuntimeError> {
@@ -1131,6 +1167,14 @@ impl AuditStore for SqliteRuntimeStore {
 }
 
 impl LeaseStore for SqliteRuntimeStore {
+    fn bind_writer(
+        &self,
+        key: &str,
+        owner: &str,
+    ) -> std::sync::Arc<dyn crate::runtime::RuntimeStore> {
+        std::sync::Arc::new(self.for_writer(key, owner))
+    }
+
     fn acquire_lease(&self, key: &str, owner: &str, ttl: Duration) -> Result<bool, RuntimeError> {
         let mut conn = self.open()?;
         let tx = conn

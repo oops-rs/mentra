@@ -55,7 +55,7 @@ impl BackgroundStore for VolatileRuntimeStore {
         task: &BackgroundTaskSummary,
         notification_state: i64,
     ) -> Result<(), RuntimeError> {
-        let mut state = self.lock();
+        let mut state = self.writer_lock()?;
         state.background.next_seq += 1;
         let updated_seq = state.background.next_seq;
         state.background.jobs.insert(

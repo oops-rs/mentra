@@ -165,6 +165,7 @@ impl AgentStore for FileRuntimeStore {
         base_revision: u64,
         memory: &AgentMemoryState,
     ) -> Result<(), RuntimeError> {
+        self.check_writer()?;
         let file = PendingFile {
             schema: SCHEMA_VERSION,
             preview: Preview::capture(base_revision, memory)?,
@@ -176,6 +177,7 @@ impl AgentStore for FileRuntimeStore {
     }
 
     fn link_turn(&self, parent: &crate::TurnId, child: &crate::TurnId) -> Result<(), RuntimeError> {
+        self.check_writer()?;
         let path = self.turn_dir(parent).join("children").join(format!(
             "{}.json",
             fs_util::encode_component(child.entry_id.as_str())
@@ -232,6 +234,7 @@ impl AgentStore for FileRuntimeStore {
     }
 
     fn archive_accounting(&self, checkpoint: &crate::TurnAccounting) -> Result<(), RuntimeError> {
+        self.check_writer()?;
         let file = ArchivedAccounting {
             schema: SCHEMA_VERSION,
             checkpoint: checkpoint.clone(),
@@ -363,6 +366,7 @@ impl FileRuntimeStore {
     }
 
     fn save_record(&self, record: &PersistedAgentRecord) -> Result<(), RuntimeError> {
+        self.check_writer()?;
         let path = self.agent_dir(&record.id).join(AGENT_FILE);
         let now = now_secs() as u64;
         // Mirrors the SQLite upsert: the first write settles created_at, and
@@ -381,6 +385,7 @@ impl FileRuntimeStore {
     }
 
     fn save_memory(&self, agent_id: &str, memory: &AgentMemoryState) -> Result<(), RuntimeError> {
+        self.check_writer()?;
         let dir = self.agent_dir(agent_id);
         let log = self.transcript_log(agent_id);
         let mut index = lock_unpoisoned(&log);

@@ -29,7 +29,7 @@ impl RuntimeHandle {
             && parent.store.ptr_eq(&scope)
             && parent.id != *id
         {
-            store.link_turn(&parent.id, id)?;
+            self.store().link_turn(&parent.id, id)?;
         }
         options.locals = std::mem::take(&mut options.locals).with(ParentTurn {
             id: id.clone(),

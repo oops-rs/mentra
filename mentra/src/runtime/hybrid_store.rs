@@ -383,6 +383,17 @@ impl AuditStore for HybridRuntimeStore {
 }
 
 impl LeaseStore for HybridRuntimeStore {
+    fn bind_writer(
+        &self,
+        key: &str,
+        owner: &str,
+    ) -> std::sync::Arc<dyn crate::runtime::RuntimeStore> {
+        std::sync::Arc::new(Self {
+            inner: self.inner.for_writer(key, owner),
+            memory: self.memory.clone(),
+        })
+    }
+
     fn acquire_lease(&self, key: &str, owner: &str, ttl: Duration) -> Result<bool, RuntimeError> {
         self.inner.acquire_lease(key, owner, ttl)
     }

@@ -306,7 +306,10 @@ impl RuntimeHandle {
     }
 
     pub fn store(&self) -> Arc<dyn RuntimeStore> {
-        self.persistence.store.clone()
+        self.lease
+            .as_ref()
+            .map_or(&self.persistence.store, |lease| &lease.store)
+            .clone()
     }
 
     pub fn persisted_runtime_identifier(&self) -> &str {

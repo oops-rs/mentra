@@ -68,6 +68,7 @@ impl RunStore for FileRuntimeStore {
 
 impl FileRuntimeStore {
     fn append_run_event(&self, event: RunEvent) -> Result<(), RuntimeError> {
+        self.check_writer()?;
         let line = serde_json::to_string(&event)
             .map_err(|error| RuntimeError::Store(error.to_string()))?;
         let _guard = lock_unpoisoned(&self.runs_lock);
