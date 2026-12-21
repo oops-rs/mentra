@@ -793,16 +793,15 @@ impl Runtime {
         runtime_identifier: &str,
         audience: Option<crate::tool::ToolAudience>,
     ) -> Result<Vec<Agent>, RuntimeError> {
-        let states = self
+        let claimed = self
             .handle
             .store()
-            .list_agents_by_runtime(runtime_identifier)?;
-        let claimed = states
+            .agent_ids(Some(runtime_identifier))?
             .into_iter()
-            .map(|state| {
+            .map(|id| {
                 Agent::restore(
                     self.handle.with_tool_audience(audience.clone()),
-                    &state.record.id,
+                    &id,
                     Some(runtime_identifier),
                     None,
                 )
@@ -841,10 +840,11 @@ impl Runtime {
 
     /// Restores every persisted agent known to the runtime store.
     pub fn resume_all(&self) -> Result<Vec<Agent>, RuntimeError> {
-        let states = self.handle.store().list_agents()?;
-        states
+        self.handle
+            .store()
+            .agent_ids(None)?
             .into_iter()
-            .map(|state| Agent::restore(self.handle.clone(), &state.record.id, None, None))
+            .map(|id| Agent::restore(self.handle.clone(), &id, None, None))
             .collect()
     }
 }

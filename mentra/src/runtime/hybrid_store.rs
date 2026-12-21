@@ -315,6 +315,10 @@ impl AgentStore for HybridRuntimeStore {
         self.inner.load_agent(agent_id)
     }
 
+    fn agent_ids(&self, identifier: Option<&str>) -> Result<Vec<String>, RuntimeError> {
+        self.inner.agent_ids(identifier)
+    }
+
     fn list_agents(&self) -> Result<Vec<LoadedAgentState>, RuntimeError> {
         self.inner.list_agents()
     }

@@ -282,3 +282,34 @@ fn legacy_inflight_rows_wait_for_the_last_live_namesake() {
     drop(db);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[cfg(feature = "store-sqlite")]
+#[test]
+fn discovery_skips_a_claimed_journal_before_decoding_it() {
+    let root = std::env::temp_dir().join(format!("mentra-discovery-{}", crate::EntryId::new()));
+    let store = crate::runtime::SqliteRuntimeStore::new(root.join("db"));
+    let mock = MockRuntime::builder()
+        .with_store(store.clone())
+        .build()
+        .unwrap();
+    let agent = mock.runtime().spawn("owner", mock.model()).unwrap();
+    let db = rusqlite::Connection::open(store.path()).unwrap();
+    // A writer may use a journal format this maintenance reader cannot read.
+    db.execute(
+        "UPDATE agent_memory SET state_json='unreadable' WHERE agent_id=?1",
+        [agent.id()],
+    )
+    .unwrap();
+    assert!(mock.runtime().recover_orphaned().unwrap().is_empty());
+    assert!(matches!(
+        mock.runtime().resume_all(),
+        Err(super::RuntimeError::LeaseUnavailable(_))
+    ));
+    drop(agent);
+    assert!(matches!(
+        mock.runtime().recover_orphaned(),
+        Err(super::RuntimeError::Store(_))
+    ));
+    drop(db);
+    std::fs::remove_dir_all(root).unwrap();
+}

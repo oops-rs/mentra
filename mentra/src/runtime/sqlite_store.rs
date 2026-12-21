@@ -1050,6 +1050,13 @@ impl AgentStore for SqliteRuntimeStore {
         }
     }
 
+    fn agent_ids(&self, identifier: Option<&str>) -> Result<Vec<String>, RuntimeError> {
+        match self.read_connection()? {
+            None => Ok(Vec::new()),
+            Some(conn) => reader::ids(&conn, identifier),
+        }
+    }
+
     fn list_agents(&self) -> Result<Vec<LoadedAgentState>, RuntimeError> {
         self.read_agents(None)
     }

@@ -51,9 +51,8 @@ impl Runtime {
     pub fn recover_orphaned(&self) -> Result<Vec<AgentRecovery>, RuntimeError> {
         let scope = self.handle.persisted_runtime_identifier();
         let mut repaired = Vec::new();
-        for candidate in self.handle.store().list_agents_by_runtime(scope)? {
-            let id = &candidate.record.id;
-            let (writer, mut state) = match self.handle.clone().load_for_recovery(id) {
+        for id in self.handle.store().agent_ids(Some(scope))? {
+            let (writer, mut state) = match self.handle.clone().load_for_recovery(&id) {
                 Err(RuntimeError::LeaseUnavailable(_)) => continue,
                 result => result?,
             };

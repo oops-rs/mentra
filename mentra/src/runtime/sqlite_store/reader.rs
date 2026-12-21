@@ -45,19 +45,30 @@ impl SqliteRuntimeStore {
         let previews = conn
             .table_exists(None, "agent_pending_turn")
             .map_err(sqlite_error)?;
-        let mut stmt = conn.prepare(
-            "SELECT id FROM agents WHERE ?1 IS NULL OR runtime_identifier = ?1 ORDER BY created_at, id",
-        ).map_err(sqlite_error)?;
-        let rows = stmt
-            .query_map([identifier], |row| row.get::<_, String>(0))
-            .map_err(sqlite_error)?;
-        rows.map(|row| {
-            let id = row.map_err(sqlite_error)?;
-            load(&conn, &id, previews)?
-                .ok_or_else(|| RuntimeError::Store(format!("Agent '{id}' disappeared")))
-        })
-        .collect()
+        ids(&conn, identifier)?
+            .into_iter()
+            .map(|id| {
+                load(&conn, &id, previews)?
+                    .ok_or_else(|| RuntimeError::Store(format!("Agent '{id}' disappeared")))
+            })
+            .collect()
     }
+}
+
+pub(super) fn ids(
+    conn: &Connection,
+    identifier: Option<&str>,
+) -> Result<Vec<String>, RuntimeError> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id FROM agents WHERE ?1 IS NULL OR runtime_identifier = ?1
+         ORDER BY created_at,id",
+        )
+        .map_err(sqlite_error)?;
+    stmt.query_map([identifier], |row| row.get(0))
+        .map_err(sqlite_error)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(sqlite_error)
 }
 
 fn load(

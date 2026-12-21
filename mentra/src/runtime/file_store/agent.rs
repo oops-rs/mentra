@@ -329,7 +329,41 @@ impl AgentStore for FileRuntimeStore {
         Ok(())
     }
 
+    fn agent_ids(&self, identifier: Option<&str>) -> Result<Vec<String>, RuntimeError> {
+        Ok(self
+            .records(identifier)?
+            .into_iter()
+            .map(|(_, file)| file.record.id)
+            .collect())
+    }
+
     fn list_agents(&self) -> Result<Vec<LoadedAgentState>, RuntimeError> {
+        self.load_records(None)
+    }
+
+    fn list_agents_by_runtime(
+        &self,
+        runtime_identifier: &str,
+    ) -> Result<Vec<LoadedAgentState>, RuntimeError> {
+        self.load_records(Some(runtime_identifier))
+    }
+}
+
+impl FileRuntimeStore {
+    fn load_records(
+        &self,
+        identifier: Option<&str>,
+    ) -> Result<Vec<LoadedAgentState>, RuntimeError> {
+        self.records(identifier)?
+            .into_iter()
+            .map(|(dir, file)| finish_load(&dir, file))
+            .collect()
+    }
+
+    fn records(
+        &self,
+        identifier: Option<&str>,
+    ) -> Result<Vec<(std::path::PathBuf, AgentFile)>, RuntimeError> {
         let agents_dir = self.agents_dir();
         let entries = match std::fs::read_dir(&agents_dir) {
             Ok(entries) => entries,
@@ -357,26 +391,17 @@ impl AgentStore for FileRuntimeStore {
                 continue;
             };
             let agent_file: AgentFile = parse_versioned(&contents, AGENT_FILE)?;
-            agents.push(finish_load(&dir, agent_file)?);
+            if identifier.is_none_or(|tag| tag == agent_file.record.runtime_identifier) {
+                agents.push((dir, agent_file));
+            }
         }
 
-        agents.sort_by(|a, b| (a.created_at, &a.record.id).cmp(&(b.created_at, &b.record.id)));
+        agents.sort_by(|(_, a), (_, b)| {
+            (a.created_at, &a.record.id).cmp(&(b.created_at, &b.record.id))
+        });
         Ok(agents)
     }
 
-    fn list_agents_by_runtime(
-        &self,
-        runtime_identifier: &str,
-    ) -> Result<Vec<LoadedAgentState>, RuntimeError> {
-        Ok(self
-            .list_agents()?
-            .into_iter()
-            .filter(|loaded| loaded.record.runtime_identifier == runtime_identifier)
-            .collect())
-    }
-}
-
-impl FileRuntimeStore {
     fn turn_dir(&self, id: &crate::TurnId) -> std::path::PathBuf {
         self.agent_dir(&id.agent_id)
             .join("turns")

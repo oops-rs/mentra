@@ -158,6 +158,9 @@ pub trait AgentStore: Send + Sync {
     /// and still removes orphaned session rules: the caller's goal is that all
     /// state owned by that agent be gone.
     fn delete_agent(&self, agent_id: &str) -> Result<(), RuntimeError>;
+    /// Discover candidates in creation order without opening a live
+    /// writer's journal. A claim must reload the selected record.
+    fn agent_ids(&self, runtime_identifier: Option<&str>) -> Result<Vec<String>, RuntimeError>;
     fn list_agents(&self) -> Result<Vec<LoadedAgentState>, RuntimeError>;
     fn list_agents_by_runtime(
         &self,

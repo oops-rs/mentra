@@ -374,6 +374,23 @@ impl AgentStore for VolatileRuntimeStore {
         }))
     }
 
+    fn agent_ids(&self, identifier: Option<&str>) -> Result<Vec<String>, RuntimeError> {
+        let state = self.lock();
+        Ok(state
+            .agent_order
+            .iter()
+            .filter(|id| {
+                identifier.is_none_or(|tag| {
+                    state
+                        .agents
+                        .get(*id)
+                        .is_some_and(|record| record.runtime_identifier == tag)
+                })
+            })
+            .cloned()
+            .collect())
+    }
+
     fn list_agents(&self) -> Result<Vec<LoadedAgentState>, RuntimeError> {
         let state = self.lock();
         state
