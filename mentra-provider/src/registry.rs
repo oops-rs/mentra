@@ -237,52 +237,82 @@ impl<P: SharedProvider> Provider for P {
     }
 }
 
+/// One model registration and its optional embedding adapter. Replacing
+/// the model also removes any credentials attached to the old embedding.
+struct Registration {
+    model: Arc<dyn Provider>,
+    embeddings: Option<Arc<dyn crate::EmbeddingProvider>>,
+}
+
+/// Ordered by first registration. Replacing a provider keeps its position.
 #[derive(Default)]
 pub struct ProviderRegistry {
-    default_provider: Option<ProviderId>,
-    providers: HashMap<ProviderId, Arc<dyn Provider>>,
+    entries: HashMap<ProviderId, Registration>,
+    order: Vec<ProviderId>,
 }
 
 impl ProviderRegistry {
-    pub fn register_provider_instance<P>(&mut self, provider: P)
-    where
-        P: Provider + 'static,
-    {
-        let id = provider.descriptor().id;
+    pub fn register_provider_instance<P: Provider + 'static>(&mut self, provider: P) {
+        self.register_shared_provider(Arc::new(provider));
+    }
 
-        if self.default_provider.is_none() {
-            self.default_provider = Some(id.clone());
+    pub fn register_shared_provider(&mut self, model: Arc<dyn Provider>) {
+        self.insert(Registration {
+            model,
+            embeddings: None,
+        });
+    }
+
+    pub fn register_with_embeddings(
+        &mut self,
+        model: Arc<dyn Provider>,
+        embeddings: Arc<dyn crate::EmbeddingProvider>,
+    ) {
+        self.insert(Registration {
+            model,
+            embeddings: Some(embeddings),
+        });
+    }
+
+    fn insert(&mut self, entry: Registration) {
+        let id = entry.model.descriptor().id;
+        if self.entries.insert(id.clone(), entry).is_none() {
+            self.order.push(id);
         }
-
-        self.providers.insert(id, Arc::new(provider));
     }
 
     pub fn get_provider(&self, id: Option<&ProviderId>) -> Option<Arc<dyn Provider>> {
-        match id {
-            Some(id) => self.providers.get(id).cloned(),
-            None => self
-                .default_provider
-                .as_ref()
-                .and_then(|id| self.providers.get(id).cloned()),
-        }
+        self.entries
+            .get(id.or_else(|| self.order.first())?)
+            .map(|p| p.model.clone())
+    }
+
+    fn registrations(&self) -> impl Iterator<Item = &Registration> {
+        self.order.iter().map(|id| &self.entries[id])
     }
 
     pub fn definitions(&self) -> Vec<ProviderDefinition> {
-        self.providers
-            .values()
-            .map(|provider| provider.definition())
-            .collect()
+        self.registrations().map(|p| p.model.definition()).collect()
     }
 
     pub fn descriptors(&self) -> Vec<ProviderDescriptor> {
-        self.providers
-            .values()
-            .map(|provider| provider.descriptor())
-            .collect()
+        self.registrations().map(|p| p.model.descriptor()).collect()
+    }
+
+    /// First embedding-capable registration, if any.
+    pub fn embedding_provider(&self) -> Option<Arc<dyn crate::EmbeddingProvider>> {
+        self.registrations().find_map(|p| p.embeddings.clone())
+    }
+
+    pub fn embedding_provider_for(
+        &self,
+        id: &ProviderId,
+    ) -> Option<Arc<dyn crate::EmbeddingProvider>> {
+        self.entries.get(id)?.embeddings.clone()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.providers.is_empty()
+        self.entries.is_empty()
     }
 }
 

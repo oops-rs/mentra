@@ -151,20 +151,10 @@ impl Agent {
         }
 
         let base_revision = self.memory.revision();
-        // Compaction is a provider request like any other, so it goes out on
-        // the transport the runtime chose. Leaving it on the request's own
-        // value would quietly summarize over HTTP+SSE inside a run the host
-        // put on a websocket.
-        let mut provider_request_options = self.config.provider_request_options.clone();
-        crate::provider::select_responses_transport(
+        let provider_request_options = self.runtime.request_defaults.resolve(
             self.provider.as_ref(),
-            self.runtime.responses_transport(),
-            &mut provider_request_options,
+            &self.config.provider_request_options,
         )?;
-        crate::provider::select_responses_state_mode(
-            self.runtime.responses_state_mode(),
-            &mut provider_request_options,
-        );
         let Some(proposal) = self
             .runtime
             .compaction_engine()

@@ -23,7 +23,7 @@ use tokio::sync::broadcast;
 
 use crate::{
     agent::{Agent, AgentConfig, AgentSpawnOptions, AgentStatus},
-    provider::{Provider, ProviderRegistry, ProviderSessionScope},
+    provider::{Provider, ProviderSessionScope},
     session::{
         Session, SessionEvent, SessionId, SessionMetadata, hooks::SessionHookBridge,
         permission::PendingPermissionStore,
@@ -77,7 +77,6 @@ pub use volatile_store::VolatileRuntimeStore;
 /// - collaboration: persistent teams and background task coordination
 pub struct Runtime {
     handle: RuntimeHandle,
-    provider_registry: Arc<std::sync::RwLock<ProviderRegistry>>,
     pub(crate) mcp_servers: Vec<McpServerSummary>,
 }
 
@@ -714,9 +713,7 @@ impl Runtime {
             model.context_window,
             name.into(),
             config,
-            self.provider_registry
-                .read()
-                .expect("provider registry poisoned")
+            self.handle
                 .get_provider(Some(&model.provider))
                 .ok_or_else(|| RuntimeError::ProviderNotFound(Some(model.provider.clone())))?,
             AgentSpawnOptions::default(),
@@ -852,10 +849,7 @@ impl Runtime {
 impl Runtime {
     /// Returns descriptors for registered providers.
     pub fn providers(&self) -> Vec<ProviderDescriptor> {
-        self.provider_registry
-            .read()
-            .expect("provider registry poisoned")
-            .descriptors()
+        self.handle.registry().descriptors()
     }
 
     /// Mints the selected provider's configuration into an independent session scope.
@@ -870,13 +864,10 @@ impl Runtime {
         &self,
         provider: Option<&ProviderId>,
     ) -> Result<ProviderSessionScope, RuntimeError> {
-        let source = {
-            self.provider_registry
-                .read()
-                .expect("provider registry poisoned")
-                .get_provider(provider)
-        }
-        .ok_or_else(|| RuntimeError::ProviderNotFound(provider.cloned()))?;
+        let source = self
+            .handle
+            .get_provider(provider)
+            .ok_or_else(|| RuntimeError::ProviderNotFound(provider.cloned()))?;
         let expected = source.descriptor().id;
         let scope = source
             .fresh_session_scope()
@@ -905,10 +896,7 @@ impl Runtime {
     /// leaves a host that wants to report its own configuration with no way to
     /// ask.
     pub fn responses_transport(&self) -> Option<crate::provider::ResponsesTransport> {
-        self.provider_registry
-            .read()
-            .expect("provider registry poisoned")
-            .responses_transport()
+        self.handle.request_defaults.transport
     }
 
     /// The Responses state mode this runtime chose for every request it makes,
@@ -920,10 +908,7 @@ impl Runtime {
     /// and it exists for the same reason the transport's does: a host that
     /// wants to report its own configuration otherwise has no way to ask.
     pub fn responses_state_mode(&self) -> Option<crate::provider::ResponsesStateMode> {
-        self.provider_registry
-            .read()
-            .expect("provider registry poisoned")
-            .responses_state_mode()
+        self.handle.request_defaults.state_mode
     }
 
     /// Registers a builtin provider from an API key.
@@ -932,26 +917,19 @@ impl Runtime {
         id: BuiltinProvider,
         api_key: impl Into<String>,
     ) -> Result<(), String> {
-        self.provider_registry
-            .write()
-            .expect("provider registry poisoned")
+        self.handle
+            .registry_mut()
             .register_builtin_provider(id, api_key)
     }
 
     /// Registers the local Ollama provider using its default OpenAI-compatible endpoint.
     pub fn register_ollama(&mut self) {
-        self.provider_registry
-            .write()
-            .expect("provider registry poisoned")
-            .register_ollama();
+        self.handle.registry_mut().register_ollama();
     }
 
     /// Registers the local LM Studio provider using its default OpenAI-compatible endpoint.
     pub fn register_lmstudio(&mut self) {
-        self.provider_registry
-            .write()
-            .expect("provider registry poisoned")
-            .register_lmstudio();
+        self.handle.registry_mut().register_lmstudio();
     }
 
     /// Registers any endpoint speaking the OpenAI `chat/completions` wire.
@@ -975,12 +953,9 @@ impl Runtime {
         base_url: impl AsRef<str>,
         api_key: impl Into<String>,
     ) {
-        self.provider_registry
-            .write()
-            .expect("provider registry poisoned")
-            .register_shared_provider(crate::provider::openai_compatible::new(
-                id, base_url, api_key,
-            ));
+        self.handle.registry_mut().register_shared_provider(
+            crate::provider::openai_compatible::new(id, base_url, api_key),
+        );
     }
 
     /// Registers an OpenAI-compatible endpoint that wants no credentials, such
@@ -990,12 +965,9 @@ impl Runtime {
         id: impl Into<crate::provider::ProviderId>,
         base_url: impl AsRef<str>,
     ) {
-        self.provider_registry
-            .write()
-            .expect("provider registry poisoned")
-            .register_shared_provider(crate::provider::openai_compatible::without_credentials(
-                id, base_url,
-            ));
+        self.handle.registry_mut().register_shared_provider(
+            crate::provider::openai_compatible::without_credentials(id, base_url),
+        );
     }
 
     /// Registers a custom runtime provider implementation.
@@ -1041,9 +1013,8 @@ impl Runtime {
     where
         P: Provider + 'static,
     {
-        self.provider_registry
-            .write()
-            .expect("provider registry poisoned")
+        self.handle
+            .registry_mut()
             .register_provider_instance(provider);
     }
 
@@ -1053,9 +1024,7 @@ impl Runtime {
         provider: Option<&ProviderId>,
     ) -> Result<Vec<ModelInfo>, RuntimeError> {
         let provider = self
-            .provider_registry
-            .read()
-            .expect("provider registry poisoned")
+            .handle
             .get_provider(provider)
             .ok_or_else(|| RuntimeError::ProviderNotFound(provider.cloned()))?;
 
@@ -1072,13 +1041,7 @@ impl Runtime {
         selector: ModelSelector,
     ) -> Result<ModelInfo, RuntimeError> {
         let provider = provider.into();
-        if self
-            .provider_registry
-            .read()
-            .expect("provider registry poisoned")
-            .get_provider(Some(&provider))
-            .is_none()
-        {
+        if self.handle.get_provider(Some(&provider)).is_none() {
             return Err(RuntimeError::ProviderNotFound(Some(provider)));
         }
 
@@ -1118,9 +1081,7 @@ impl Runtime {
     /// there for any reason.
     async fn listed_model(&self, provider: &ProviderId, id: &str) -> Option<ModelInfo> {
         let lists_models = self
-            .provider_registry
-            .read()
-            .expect("provider registry poisoned")
+            .handle
             .get_provider(Some(provider))
             .is_some_and(|provider| provider.capabilities().supports_model_listing);
         if !lists_models {
@@ -1272,9 +1233,7 @@ impl Runtime {
         let session_handle =
             self.session_scoped_handle(&event_tx, policy, runtime_identifier, tool_audience);
         let provider = self
-            .provider_registry
-            .read()
-            .expect("provider registry poisoned")
+            .handle
             .get_provider(Some(&model.provider))
             .ok_or_else(|| RuntimeError::ProviderNotFound(Some(model.provider.clone())))?;
         let agent = Agent::new(

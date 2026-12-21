@@ -1,7 +1,4 @@
-use std::collections::HashMap;
 use std::sync::Arc;
-
-use async_trait::async_trait;
 
 pub use mentra_provider::AnthropicRequestOptions;
 pub use mentra_provider::AuthScheme;
@@ -59,178 +56,11 @@ pub use mentra_provider::provider_event_stream_from_response;
 
 pub use mentra_provider::{Provider, ProviderSession, ProviderSessionScope};
 
-#[derive(Default)]
-pub struct ProviderRegistry {
-    default_provider: Option<ProviderId>,
-    default_embedding_provider: Option<ProviderId>,
-    providers: HashMap<ProviderId, Arc<dyn Provider>>,
-    embedding_providers: HashMap<ProviderId, Arc<dyn EmbeddingProvider>>,
-    /// The Responses transport this runtime's requests go out on, or `None`
-    /// when the runtime does not choose and each request's own options stand.
-    ///
-    /// It lives here rather than on the handle because a transport is a
-    /// property of the connection to a provider, and this is where a runtime
-    /// keeps those. It also means the choice travels the one path the builder
-    /// already hands to the handle at build time, instead of a field every
-    /// `with_*` reconstructor would have to remember to carry.
-    responses_transport: Option<ResponsesTransport>,
-    responses_state_mode: Option<ResponsesStateMode>,
-}
+pub use mentra_provider::ProviderRegistry;
+pub use mentra_provider::presets::{
+    anthropic, gemini, lmstudio, ollama, openai, openai_compatible, openrouter,
+};
 
-impl ProviderRegistry {
-    pub(crate) fn register_builtin_provider(
-        &mut self,
-        id: BuiltinProvider,
-        api_key: impl Into<String>,
-    ) -> Result<(), String> {
-        let api_key = api_key.into();
-        let provider: Arc<dyn Provider> = match id {
-            BuiltinProvider::Anthropic => anthropic::provider(api_key.clone()),
-            BuiltinProvider::Gemini => gemini::provider(api_key.clone()),
-            BuiltinProvider::OpenAI => openai::provider(api_key.clone()),
-            BuiltinProvider::OpenRouter => openrouter::provider(api_key.clone()),
-            BuiltinProvider::Ollama => ollama::provider(),
-            BuiltinProvider::LmStudio => lmstudio::provider(),
-        };
-
-        let provider_id: ProviderId = id.into();
-
-        if self.default_provider.is_none() {
-            self.default_provider = Some(provider_id.clone());
-        }
-
-        // Register embedding provider for providers that support it.
-        let ep: Option<Arc<dyn EmbeddingProvider>> = match id {
-            BuiltinProvider::OpenAI => Some(Arc::new(mentra_provider::responses::openai(api_key))),
-            BuiltinProvider::OpenRouter => {
-                Some(Arc::new(mentra_provider::responses::openrouter(api_key)))
-            }
-            BuiltinProvider::Ollama => Some(Arc::new(openai_compatible_embedding_provider(
-                id,
-                "http://127.0.0.1:11434/",
-            ))),
-            BuiltinProvider::LmStudio => Some(Arc::new(openai_compatible_embedding_provider(
-                id,
-                "http://127.0.0.1:1234/",
-            ))),
-            _ => None,
-        };
-        if let Some(ep) = ep {
-            if self.default_embedding_provider.is_none() {
-                self.default_embedding_provider = Some(provider_id.clone());
-            }
-            self.embedding_providers.insert(provider_id.clone(), ep);
-        }
-
-        self.providers.insert(provider_id, provider);
-        Ok(())
-    }
-
-    pub(crate) fn register_provider_instance<P>(&mut self, provider: P)
-    where
-        P: Provider + 'static,
-    {
-        let descriptor = provider.descriptor();
-        let id = descriptor.id;
-
-        if self.default_provider.is_none() {
-            self.default_provider = Some(id.clone());
-        }
-
-        self.providers.insert(id, Arc::new(provider));
-    }
-
-    /// Registers an already-shared provider, avoiding a second `Arc` around the
-    /// one the builtin constructors return.
-    pub(crate) fn register_shared_provider(&mut self, provider: Arc<dyn Provider>) {
-        let id = provider.descriptor().id;
-
-        if self.default_provider.is_none() {
-            self.default_provider = Some(id.clone());
-        }
-
-        self.providers.insert(id, provider);
-    }
-
-    pub(crate) fn register_ollama(&mut self) {
-        self.register_shared_provider(ollama::provider());
-    }
-
-    pub(crate) fn register_lmstudio(&mut self) {
-        self.register_shared_provider(lmstudio::provider());
-    }
-
-    pub(crate) fn get_provider(&self, id: Option<&ProviderId>) -> Option<Arc<dyn Provider>> {
-        match id {
-            Some(id) => self.providers.get(id).cloned(),
-            None => self
-                .default_provider
-                .as_ref()
-                .and_then(|id| self.providers.get(id).cloned()),
-        }
-    }
-
-    /// Returns the default embedding provider, or `None` if no embedding-capable provider
-    /// has been registered.
-    ///
-    /// The default is the first embedding-capable provider registered. To look up a
-    /// specific provider use [`embedding_provider_for`](Self::embedding_provider_for).
-    pub fn embedding_provider(&self) -> Option<Arc<dyn EmbeddingProvider>> {
-        self.default_embedding_provider
-            .as_ref()
-            .and_then(|id| self.embedding_providers.get(id))
-            .map(Arc::clone)
-            .or_else(|| self.embedding_providers.values().next().map(Arc::clone))
-    }
-
-    /// Returns the embedding provider for a specific provider ID, or `None`.
-    pub fn embedding_provider_for(&self, id: &ProviderId) -> Option<Arc<dyn EmbeddingProvider>> {
-        self.embedding_providers.get(id).map(Arc::clone)
-    }
-
-    pub(crate) fn descriptors(&self) -> Vec<ProviderDescriptor> {
-        self.providers
-            .values()
-            .map(|provider| provider.descriptor())
-            .collect()
-    }
-
-    pub(crate) fn is_empty(&self) -> bool {
-        self.providers.is_empty()
-    }
-
-    pub(crate) fn set_responses_transport(&mut self, transport: ResponsesTransport) {
-        self.responses_transport = Some(transport);
-    }
-
-    pub(crate) fn responses_transport(&self) -> Option<ResponsesTransport> {
-        self.responses_transport
-    }
-
-    pub(crate) fn set_responses_state_mode(&mut self, state_mode: ResponsesStateMode) {
-        self.responses_state_mode = Some(state_mode);
-    }
-
-    pub(crate) fn responses_state_mode(&self) -> Option<ResponsesStateMode> {
-        self.responses_state_mode
-    }
-}
-
-/// Settles which Responses transport a request goes out on, and refuses one the
-/// provider cannot serve.
-///
-/// The runtime's choice, when it made one, replaces whatever the request's own
-/// options carried: it is the connection-level answer, and a per-request one
-/// that disagreed would mean two live opinions about a single socket. With no
-/// runtime choice the request's own value stands, which is what every caller
-/// had before a runtime could choose at all.
-///
-/// A provider whose capabilities report no websocket support is refused rather
-/// than quietly served over HTTP+SSE. The fallback is the tempting behavior and
-/// the wrong one: asking for a transport is explicit, so answering on a
-/// different one returns a stream nobody asked for and hides a misconfigured
-/// runtime behind a working one — the same stance `stream_response` already
-/// takes when the transport is not compiled in.
 /// Gives one agent its own conversation on the provider it was handed.
 ///
 /// Every agent owns a transcript, so every agent owns the state that answers
@@ -257,337 +87,39 @@ pub(crate) fn conversation_scoped(provider: Arc<dyn Provider>) -> Arc<dyn Provid
     }
 }
 
-/// Applies the runtime's state-mode choice, when it made one.
-///
-/// Same rule as [`select_responses_transport`]: a runtime-level choice is the
-/// connection-level answer and replaces whatever the request's own options
-/// carried, and with no runtime choice the request's own value stands — which
-/// is [`ResponsesStateMode::ReplayOnly`] unless an agent's
-/// `provider_request_options` said otherwise.
-///
-/// Unlike a transport, nothing here can be refused: every Responses endpoint
-/// accepts a request that chains nothing, and a `previous_response_id` the
-/// endpoint will not take is already recovered at the session.
-pub(crate) fn select_responses_state_mode(
-    chosen: Option<ResponsesStateMode>,
-    options: &mut ProviderRequestOptions,
-) {
-    if let Some(state_mode) = chosen {
-        options.responses.state_mode = state_mode;
-    }
+/// Per-runtime overrides shared by inference and compaction. Settle once
+/// before any retry so an impossible transport never reaches the adapter.
+#[derive(Default, Clone, Copy)]
+pub(crate) struct RequestDefaults {
+    pub transport: Option<ResponsesTransport>,
+    pub state_mode: Option<ResponsesStateMode>,
 }
 
-pub(crate) fn select_responses_transport(
-    provider: &dyn Provider,
-    chosen: Option<ResponsesTransport>,
-    options: &mut ProviderRequestOptions,
-) -> Result<(), crate::error::RuntimeError> {
-    if let Some(transport) = chosen {
-        options.responses.transport = transport;
-    }
-
-    if options.responses.transport != ResponsesTransport::WebSocket
-        || provider.capabilities().supports_websockets
-    {
-        return Ok(());
-    }
-
-    let descriptor = provider.descriptor();
-    let name = descriptor
-        .display_name
-        .unwrap_or_else(|| descriptor.id.as_str().to_string());
-    Err(crate::error::RuntimeError::OperationDenied(format!(
-        "provider '{name}' does not serve the Responses websocket transport; \
-         select ResponsesTransport::HttpSse or register a provider that does \
-         — answering over HTTP+SSE would return a transport nobody asked for"
-    )))
-}
-
-/// Builds a `ResponsesProvider` (with no credentials) for OpenAI-compatible
-/// local providers (Ollama, LmStudio) so they can be used as embedding providers.
-fn openai_compatible_embedding_provider(
-    builtin: BuiltinProvider,
-    base_url: &str,
-) -> mentra_provider::responses::ResponsesProvider<NoCredentialsSource> {
-    use mentra_provider::AuthScheme;
-    use mentra_provider::ProviderCapabilities;
-    use mentra_provider::WireApi;
-    use std::collections::HashMap;
-
-    let mut definition = ProviderDefinition::new(builtin);
-    definition.wire_api = WireApi::Responses;
-    definition.auth_scheme = AuthScheme::None;
-    definition.capabilities = ProviderCapabilities {
-        supports_model_listing: true,
-        supports_streaming: true,
-        supports_websockets: false,
-        supports_tool_calls: true,
-        supports_images: true,
-        supports_history_compaction: false,
-        supports_memory_summarization: false,
-        supports_deferred_tools: false,
-        supports_hosted_tool_search: false,
-        supports_hosted_web_search: false,
-        supports_image_generation: false,
-        supports_reasoning_effort: false,
-        reports_reasoning_tokens: false,
-        reports_thoughts_tokens: false,
-        supports_structured_tool_results: false,
-        supports_embeddings: true,
-    };
-    definition.base_url = Some(base_url.to_string());
-    definition.headers = Some(HashMap::new());
-    mentra_provider::responses::ResponsesProvider::new(definition, NoCredentialsSource)
-}
-
-/// Builds a provider for an endpoint speaking the OpenAI `chat/completions`
-/// wire.
-///
-/// This is the wire the OpenAI-compatible ecosystem actually implements.
-/// `v1/responses` is OpenAI's own, and an endpoint that does not serve it
-/// answers 404 to every turn — with an error that reads like a mistyped base
-/// URL rather than like a wire mismatch.
-fn chat_completions_provider(
-    provider: impl Into<mentra_provider::ProviderId>,
-    display_name: &str,
-    description: &str,
-    base_url: &str,
-    credentials: Option<String>,
-) -> Arc<dyn Provider> {
-    let mut definition = mentra_provider::chat_completions::definition(provider, base_url);
-    definition.descriptor.display_name = Some(display_name.to_string());
-    definition.descriptor.description = Some(description.to_string());
-
-    match credentials {
-        Some(api_key) => Arc::new(
-            mentra_provider::chat_completions::ChatCompletionsProvider::new(
-                definition,
-                mentra_provider::StaticCredentialSource::new(api_key),
-            ),
-        ),
-        None => {
-            definition.auth_scheme = mentra_provider::AuthScheme::None;
-            Arc::new(
-                mentra_provider::chat_completions::ChatCompletionsProvider::new(
-                    definition,
-                    NoCredentialsSource,
-                ),
-            )
+impl RequestDefaults {
+    pub fn resolve(
+        self,
+        provider: &dyn Provider,
+        base: &ProviderRequestOptions,
+    ) -> Result<ProviderRequestOptions, crate::error::RuntimeError> {
+        let mut options = base.clone();
+        if let Some(transport) = self.transport {
+            options.responses.transport = transport;
         }
-    }
-}
-
-#[derive(Clone)]
-struct NoCredentialsSource;
-
-#[async_trait]
-impl mentra_provider::CredentialSource for NoCredentialsSource {
-    async fn credentials(
-        &self,
-    ) -> Result<mentra_provider::ProviderCredentials, mentra_provider::ProviderError> {
-        Ok(mentra_provider::ProviderCredentials::default())
-    }
-}
-
-pub mod openai {
-    use std::sync::Arc;
-
-    use async_trait::async_trait;
-
-    use super::Provider;
-
-    /// Supplies OpenAI API credentials on demand.
-    #[async_trait]
-    pub trait OpenAICredentialSource: Send + Sync {
-        async fn api_key(&self) -> Result<String, String>;
-    }
-
-    /// Builds the OpenAI provider from a static API key.
-    pub fn provider(api_key: impl Into<String>) -> Arc<dyn Provider> {
-        Arc::new(mentra_provider::responses::openai(api_key))
-    }
-
-    /// Builds the OpenAI provider from a credential source resolved per request.
-    pub fn with_credential_source(
-        source: impl OpenAICredentialSource + 'static,
-    ) -> Arc<dyn Provider> {
-        with_shared_credential_source(Arc::new(source))
-    }
-
-    /// Builds the OpenAI provider from an already-shared credential source.
-    pub fn with_shared_credential_source(
-        source: Arc<dyn OpenAICredentialSource>,
-    ) -> Arc<dyn Provider> {
-        Arc::new(mentra_provider::responses::openai_with_credential_source(
-            OpenAICredentialAdapter { source },
-        ))
-    }
-
-    #[derive(Clone)]
-    struct OpenAICredentialAdapter {
-        source: Arc<dyn OpenAICredentialSource>,
-    }
-
-    #[async_trait]
-    impl mentra_provider::CredentialSource for OpenAICredentialAdapter {
-        async fn credentials(
-            &self,
-        ) -> Result<mentra_provider::ProviderCredentials, mentra_provider::ProviderError> {
-            let api_key = self
-                .source
-                .api_key()
-                .await
-                .map_err(mentra_provider::ProviderError::InvalidRequest)?;
-
-            Ok(mentra_provider::ProviderCredentials {
-                bearer_token: Some(api_key),
-                account_id: None,
-                headers: Default::default(),
-            })
+        if let Some(mode) = self.state_mode {
+            options.responses.state_mode = mode;
         }
-    }
-}
-
-pub mod openrouter {
-    use std::sync::Arc;
-
-    use super::Provider;
-
-    /// Builds the OpenRouter provider from a static API key.
-    pub fn provider(api_key: impl Into<String>) -> Arc<dyn Provider> {
-        Arc::new(mentra_provider::responses::openrouter(api_key))
-    }
-}
-
-pub mod anthropic {
-    use std::sync::Arc;
-
-    use super::Provider;
-
-    /// Builds the Anthropic provider from a static API key.
-    pub fn provider(api_key: impl Into<String>) -> Arc<dyn Provider> {
-        Arc::new(mentra_provider::anthropic::AnthropicProvider::new(api_key))
-    }
-}
-
-pub mod gemini {
-    use std::sync::Arc;
-
-    use super::Provider;
-
-    /// Builds the Gemini provider from a static API key.
-    pub fn provider(api_key: impl Into<String>) -> Arc<dyn Provider> {
-        Arc::new(mentra_provider::gemini::GeminiProvider::new(api_key))
-    }
-}
-
-/// Providers for any endpoint speaking the OpenAI `chat/completions` wire.
-///
-/// DeepSeek, Groq, Together, Fireworks, Mistral, xAI, OpenRouter, vLLM,
-/// llama.cpp, Ollama and LM Studio all serve this wire; almost none of them
-/// serve `v1/responses`. Point this at a base URL and it will speak the thing
-/// on the other end.
-pub mod openai_compatible {
-    use std::sync::Arc;
-
-    use super::Provider;
-
-    const DESCRIPTION: &str = "OpenAI-compatible chat/completions provider";
-
-    /// Builds a provider for one OpenAI-compatible endpoint that authenticates
-    /// with a bearer token.
-    ///
-    /// `id` is the name the runtime will know this provider by, and can be
-    /// anything not already registered.
-    ///
-    /// ```rust,no_run
-    /// use mentra::provider::openai_compatible;
-    ///
-    /// let deepseek = openai_compatible::new(
-    ///     "deepseek",
-    ///     "https://api.deepseek.com/",
-    ///     std::env::var("DEEPSEEK_API_KEY").unwrap(),
-    /// );
-    /// ```
-    pub fn new(
-        id: impl Into<mentra_provider::ProviderId>,
-        base_url: impl AsRef<str>,
-        api_key: impl Into<String>,
-    ) -> Arc<dyn Provider> {
-        let id = id.into();
-        let display_name = id.as_str().to_string();
-        super::chat_completions_provider(
-            id,
-            &display_name,
-            DESCRIPTION,
-            base_url.as_ref(),
-            Some(api_key.into()),
-        )
-    }
-
-    /// Builds a provider for an endpoint that wants no credentials — a local
-    /// vLLM or llama.cpp server, say.
-    pub fn without_credentials(
-        id: impl Into<mentra_provider::ProviderId>,
-        base_url: impl AsRef<str>,
-    ) -> Arc<dyn Provider> {
-        let id = id.into();
-        let display_name = id.as_str().to_string();
-        super::chat_completions_provider(id, &display_name, DESCRIPTION, base_url.as_ref(), None)
-    }
-}
-
-pub mod ollama {
-    use std::sync::Arc;
-
-    use super::BuiltinProvider;
-    use super::Provider;
-
-    const DEFAULT_BASE_URL: &str = "http://127.0.0.1:11434/";
-
-    /// Builds the Ollama provider against the default local base URL.
-    pub fn provider() -> Arc<dyn Provider> {
-        with_base_url(DEFAULT_BASE_URL)
-    }
-
-    /// Builds the Ollama provider against a specific base URL.
-    pub fn with_base_url(base_url: impl AsRef<str>) -> Arc<dyn Provider> {
-        // Ollama serves `v1/chat/completions` and has never served
-        // `v1/responses`.
-        super::chat_completions_provider(
-            BuiltinProvider::Ollama,
-            "Ollama",
-            "Ollama OpenAI-compatible chat/completions provider",
-            base_url.as_ref(),
-            None,
-        )
-    }
-}
-
-pub mod lmstudio {
-    use std::sync::Arc;
-
-    use super::BuiltinProvider;
-    use super::Provider;
-
-    const DEFAULT_BASE_URL: &str = "http://127.0.0.1:1234/";
-
-    /// Builds the LM Studio provider against the default local base URL.
-    pub fn provider() -> Arc<dyn Provider> {
-        with_base_url(DEFAULT_BASE_URL)
-    }
-
-    /// Builds the LM Studio provider against a specific base URL.
-    pub fn with_base_url(base_url: impl AsRef<str>) -> Arc<dyn Provider> {
-        // LM Studio's OpenAI-compatible surface is `v1/chat/completions`; only
-        // recent builds serve `v1/responses` at all.
-        super::chat_completions_provider(
-            BuiltinProvider::LmStudio,
-            "LM Studio",
-            "LM Studio OpenAI-compatible chat/completions provider",
-            base_url.as_ref(),
-            None,
-        )
+        if options.responses.transport == ResponsesTransport::WebSocket
+            && !provider.capabilities().supports_websockets
+        {
+            let descriptor = provider.descriptor();
+            let name = descriptor
+                .display_name
+                .unwrap_or_else(|| descriptor.id.as_str().to_string());
+            return Err(crate::error::RuntimeError::OperationDenied(format!(
+                "provider '{name}' does not serve the Responses websocket transport. Select ResponsesTransport::HttpSse or register a provider that supports WebSocket"
+            )));
+        }
+        Ok(options)
     }
 }
 

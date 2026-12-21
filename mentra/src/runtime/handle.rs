@@ -51,6 +51,7 @@ pub struct RuntimeHandle {
     lease: Option<Arc<AgentLease>>,
     agent_contexts: Arc<RwLock<HashMap<String, AgentExecutionConfig>>>,
     provider_registry: Arc<RwLock<ProviderRegistry>>,
+    pub(crate) request_defaults: crate::provider::RequestDefaults,
 }
 
 #[derive(Clone)]
@@ -126,11 +127,20 @@ impl RuntimeHandle {
         self.tool_audience.as_ref()
     }
 
-    pub(crate) fn get_provider(&self, id: Option<&ProviderId>) -> Option<Arc<dyn Provider>> {
+    pub(super) fn registry(&self) -> RwLockReadGuard<'_, ProviderRegistry> {
         self.provider_registry
             .read()
             .expect("provider registry poisoned")
-            .get_provider(id)
+    }
+
+    pub(super) fn registry_mut(&mut self) -> RwLockWriteGuard<'_, ProviderRegistry> {
+        self.provider_registry
+            .write()
+            .expect("provider registry poisoned")
+    }
+
+    pub(crate) fn get_provider(&self, id: Option<&ProviderId>) -> Option<Arc<dyn Provider>> {
+        self.registry().get_provider(id)
     }
 
     /// Reports whether `self` and `other` are handles onto the same running
@@ -140,24 +150,6 @@ impl RuntimeHandle {
     /// Only clones of one runtime share its provider registry.
     pub(crate) fn same_runtime_as(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.provider_registry, &other.provider_registry)
-    }
-
-    /// The Responses transport this runtime chose for every request it makes,
-    /// or `None` when it left the choice to each request's own options.
-    pub(crate) fn responses_transport(&self) -> Option<crate::provider::ResponsesTransport> {
-        self.provider_registry
-            .read()
-            .expect("provider registry poisoned")
-            .responses_transport()
-    }
-
-    /// The Responses state mode this runtime chose for every request it makes,
-    /// or `None` when it left the choice to each request's own options.
-    pub(crate) fn responses_state_mode(&self) -> Option<crate::provider::ResponsesStateMode> {
-        self.provider_registry
-            .read()
-            .expect("provider registry poisoned")
-            .responses_state_mode()
     }
 
     pub(crate) fn memory_engine(&self) -> Arc<MemoryEngine> {
@@ -182,14 +174,6 @@ impl RuntimeHandle {
 
     pub(crate) fn hooks(&self) -> &RuntimeHooks {
         &self.execution.hooks
-    }
-
-    pub(crate) fn with_provider_registry(
-        mut self,
-        provider_registry: Arc<RwLock<ProviderRegistry>>,
-    ) -> Self {
-        self.provider_registry = provider_registry;
-        self
     }
 }
 

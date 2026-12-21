@@ -12,6 +12,7 @@ pub mod gemini;
 pub mod legacy_timestamp;
 mod model;
 mod model_prefix;
+pub mod presets;
 mod registry;
 mod request;
 mod request_fields;

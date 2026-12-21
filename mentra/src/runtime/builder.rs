@@ -3,7 +3,7 @@ use std::{any::Any, path::Path, sync::Arc};
 use crate::{
     compaction::CompactionEngine,
     mcp::{McpManager, McpServerConfig, McpSseServerConfig, McpStreamableHttpServerConfig},
-    provider::{Provider, ProviderRegistry, ResponsesStateMode, ResponsesTransport},
+    provider::{Provider, ResponsesStateMode, ResponsesTransport},
     runtime::{
         ExecutionHookParticipant, RuntimeExecutor, RuntimeHandle, RuntimeHook, RuntimeHooks,
         RuntimePolicy, RuntimeStore, control::PreExecutionHook, error::RuntimeError,
@@ -41,7 +41,6 @@ impl McpRegistration {
 /// Builder for constructing a [`Runtime`] with providers, tools, and policies.
 pub struct RuntimeBuilder {
     handle: RuntimeHandle,
-    provider_registry: ProviderRegistry,
     mcp_configs: Vec<McpRegistration>,
 }
 
@@ -50,7 +49,6 @@ impl RuntimeBuilder {
     pub fn new(runtime_intrinsics_enabled: bool) -> Self {
         Self {
             handle: RuntimeHandle::new(runtime_intrinsics_enabled),
-            provider_registry: ProviderRegistry::default(),
             mcp_configs: Vec::new(),
         }
     }
@@ -360,7 +358,8 @@ impl RuntimeBuilder {
     ) -> Self {
         if let Some(api_key) = api_key {
             let _ = self
-                .provider_registry
+                .handle
+                .registry_mut()
                 .register_builtin_provider(id, api_key.into());
         }
         self
@@ -369,7 +368,8 @@ impl RuntimeBuilder {
     /// Registers a builtin provider from an API key.
     pub fn with_provider(mut self, id: BuiltinProvider, api_key: impl Into<String>) -> Self {
         let _ = self
-            .provider_registry
+            .handle
+            .registry_mut()
             .register_builtin_provider(id, api_key);
         self
     }
@@ -406,7 +406,7 @@ impl RuntimeBuilder {
     /// # }
     /// ```
     pub fn with_responses_transport(mut self, transport: ResponsesTransport) -> Self {
-        self.provider_registry.set_responses_transport(transport);
+        self.handle.request_defaults.transport = Some(transport);
         self
     }
 
@@ -440,19 +440,19 @@ impl RuntimeBuilder {
     /// # }
     /// ```
     pub fn with_responses_state_mode(mut self, state_mode: ResponsesStateMode) -> Self {
-        self.provider_registry.set_responses_state_mode(state_mode);
+        self.handle.request_defaults.state_mode = Some(state_mode);
         self
     }
 
     /// Registers the local Ollama provider using its default OpenAI-compatible endpoint.
     pub fn with_ollama(mut self) -> Self {
-        self.provider_registry.register_ollama();
+        self.handle.registry_mut().register_ollama();
         self
     }
 
     /// Registers the local LM Studio provider using its default OpenAI-compatible endpoint.
     pub fn with_lmstudio(mut self) -> Self {
-        self.provider_registry.register_lmstudio();
+        self.handle.registry_mut().register_lmstudio();
         self
     }
 
@@ -498,7 +498,9 @@ impl RuntimeBuilder {
     where
         P: Provider + 'static,
     {
-        self.provider_registry.register_provider_instance(provider);
+        self.handle
+            .registry_mut()
+            .register_provider_instance(provider);
         self
     }
 
@@ -530,7 +532,9 @@ impl RuntimeBuilder {
             Some(api_key) => crate::provider::openai_compatible::new(id, base_url, api_key),
             None => crate::provider::openai_compatible::without_credentials(id, base_url),
         };
-        self.provider_registry.register_shared_provider(provider);
+        self.handle
+            .registry_mut()
+            .register_shared_provider(provider);
         self
     }
 
@@ -539,7 +543,7 @@ impl RuntimeBuilder {
     /// This is an async method because MCP server connections require spawning
     /// processes and performing the initialize handshake.
     pub async fn build_async(self) -> Result<Runtime, RuntimeError> {
-        if self.provider_registry.is_empty() {
+        if self.handle.registry().is_empty() {
             return Err(RuntimeError::ProviderNotFound(None));
         }
 
@@ -597,14 +601,9 @@ impl RuntimeBuilder {
                 .register_app_context(Arc::new(tokio::sync::Mutex::new(manager)));
         }
 
-        let provider_registry = Arc::new(std::sync::RwLock::new(self.provider_registry));
-        let handle = self
-            .handle
-            .with_provider_registry(provider_registry.clone());
-        handle.persistence.store.initialize()?;
+        self.handle.persistence.store.initialize()?;
         Ok(Runtime {
-            handle,
-            provider_registry,
+            handle: self.handle,
             mcp_servers: outcomes,
         })
     }
@@ -616,7 +615,7 @@ impl RuntimeBuilder {
     /// calling this is refused rather than silently honored halfway. Use
     /// [`build_async`](Self::build_async) when MCP servers are configured.
     pub fn build(self) -> Result<Runtime, RuntimeError> {
-        if self.provider_registry.is_empty() {
+        if self.handle.registry().is_empty() {
             return Err(RuntimeError::ProviderNotFound(None));
         }
 
@@ -629,14 +628,9 @@ impl RuntimeBuilder {
             )));
         }
 
-        let provider_registry = Arc::new(std::sync::RwLock::new(self.provider_registry));
-        let handle = self
-            .handle
-            .with_provider_registry(provider_registry.clone());
-        handle.persistence.store.initialize()?;
+        self.handle.persistence.store.initialize()?;
         Ok(Runtime {
-            handle,
-            provider_registry,
+            handle: self.handle,
             mcp_servers: Vec::new(),
         })
     }

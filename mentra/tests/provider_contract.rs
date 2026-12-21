@@ -41,7 +41,7 @@ impl Provider for Local {
 #[tokio::test]
 async fn a_runtime_provider_round_trips_through_the_protocol_registry() {
     let scope: provider_core::ProviderSessionScope = ProviderSessionScope::new(Local);
-    let mut registry = provider_core::ProviderRegistry::default();
+    let mut registry: mentra::ProviderRegistry = provider_core::ProviderRegistry::default();
     registry.register_provider_instance(scope);
     let shared: Arc<dyn Provider> = registry.get_provider(None).unwrap();
     assert_eq!(shared.definition().wire_api, WireApi::Custom);
@@ -77,4 +77,18 @@ fn a_protocol_adapter_uses_the_same_registration_entry_point() {
         .build()
         .unwrap();
     assert_eq!(runtime.providers(), [expected.descriptor]);
+}
+
+#[test]
+fn replacing_a_preset_drops_its_old_embedding_credentials() {
+    let mut registry = provider_core::ProviderRegistry::default();
+    registry
+        .register_builtin_provider(mentra::BuiltinProvider::OpenAI, "never-used")
+        .unwrap();
+    let id = mentra::ProviderId::from(mentra::BuiltinProvider::OpenAI);
+    assert!(registry.embedding_provider_for(&id).is_some());
+    registry.register_provider_instance(provider_core::responses::openai("second"));
+    assert!(registry.embedding_provider_for(&id).is_none());
+    assert!(registry.embedding_provider().is_none());
+    assert_eq!(registry.descriptors().len(), 1);
 }

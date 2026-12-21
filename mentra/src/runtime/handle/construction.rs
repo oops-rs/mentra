@@ -113,7 +113,8 @@ impl RuntimeHandle {
             persisted_runtime_identifier: Arc::<str>::from("default"),
             lease: None,
             agent_contexts: Arc::new(RwLock::new(HashMap::new())),
-            provider_registry: Arc::new(RwLock::new(ProviderRegistry::default())),
+            provider_registry: Arc::default(),
+            request_defaults: Default::default(),
         }
     }
 
