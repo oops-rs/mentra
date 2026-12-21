@@ -157,6 +157,8 @@ pub trait AgentStore: Send + Sync {
     /// and global-scoped rules. Deleting an agent that is not there succeeds
     /// and still removes orphaned session rules: the caller's goal is that all
     /// state owned by that agent be gone.
+    /// Deletion requires an exclusive claim so a live writer cannot
+    /// recreate the record after a successful deletion.
     fn delete_agent(&self, agent_id: &str) -> Result<(), RuntimeError>;
     /// Discover candidates in creation order without opening a live
     /// writer's journal. A claim must reload the selected record.

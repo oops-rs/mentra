@@ -107,6 +107,11 @@ where
         )
         .expect("remember shared global rule");
 
+    assert!(matches!(
+        store.delete_agent(&deleted_context.session_id),
+        Err(crate::error::RuntimeError::LeaseUnavailable(_))
+    ));
+    drop(deleted);
     store
         .delete_agent(&deleted_context.session_id)
         .unwrap_or_else(|error| panic!("delete {label} agent: {error}"));
@@ -199,6 +204,7 @@ fn file_agent_delete_commits_before_rule_cleanup_and_retry_finishes() {
         )
         .expect("remember session rule");
     let valid_rules = std::fs::read(store.rules_path()).expect("read valid rules");
+    drop(session);
     std::fs::write(store.rules_path(), b"{").expect("corrupt rules file");
 
     store
@@ -274,9 +280,15 @@ fn sqlite_agent_delete_rolls_back_when_rule_cleanup_fails() {
         )
         .expect("install failure trigger");
 
-    store
+    drop(session);
+    let cause = store
         .delete_agent(&context.session_id)
         .expect_err("the injected permission cleanup failure must abort deletion");
+    assert!(
+        cause
+            .to_string()
+            .contains("injected permission delete failure")
+    );
     assert!(
         store
             .load_agent(&context.session_id)

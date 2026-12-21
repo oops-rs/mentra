@@ -2949,6 +2949,11 @@ async fn a_deleted_agent_is_gone_from_the_store() {
         .unwrap();
     let agent_id = session.agent_id().to_string();
 
+    assert!(matches!(
+        mock.runtime().delete_agent(&agent_id),
+        Err(crate::error::RuntimeError::LeaseUnavailable(_))
+    ));
+    drop(session);
     mock.runtime().delete_agent(&agent_id).unwrap();
 
     assert!(

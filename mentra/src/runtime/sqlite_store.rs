@@ -1007,6 +1007,7 @@ impl AgentStore for SqliteRuntimeStore {
     }
 
     fn delete_agent(&self, agent_id: &str) -> Result<(), RuntimeError> {
+        let _claim = super::handle::AgentLease::acquire(self, agent_id)?;
         let conn = self.open()?;
         // One transaction, because a record without its memory cannot be
         // resumed, memory without its record is unreachable, and session

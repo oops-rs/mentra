@@ -289,6 +289,7 @@ impl AgentStore for FileRuntimeStore {
     }
 
     fn delete_agent(&self, agent_id: &str) -> Result<(), RuntimeError> {
+        let _claim = crate::runtime::handle::AgentLease::acquire(self, agent_id)?;
         self.forget_transcript_log(agent_id);
         let dir = self.agent_dir(agent_id);
 

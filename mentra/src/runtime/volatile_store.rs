@@ -293,6 +293,7 @@ impl AgentStore for VolatileRuntimeStore {
     }
 
     fn delete_agent(&self, agent_id: &str) -> Result<(), RuntimeError> {
+        let _claim = super::handle::AgentLease::acquire(self, agent_id)?;
         let mut state = self.lock();
         state.agents.remove(agent_id);
         state.agent_memory.remove(agent_id);

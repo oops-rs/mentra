@@ -49,6 +49,10 @@ fn exercise<S: RuntimeStore + Clone + 'static>(store: S) {
     let team_dir = a.config().team.team_dir.clone();
     let status = |id: &str| store.load_background_tasks(id).unwrap()[0].status.clone();
     let observer = build();
+    assert!(matches!(
+        store.delete_agent(a.id()),
+        Err(super::RuntimeError::LeaseUnavailable(_))
+    ));
     assert_eq!(status(a.id()), BackgroundTaskStatus::Running);
     assert_eq!(store.unread_team_count(&team_dir, a.name()).unwrap(), 0);
     assert!(observer.runtime().resume_agent(a.id()).is_err());

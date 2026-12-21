@@ -16,9 +16,8 @@ impl Drop for AgentLease {
     }
 }
 
-impl RuntimeHandle {
-    pub(crate) fn claim_agent(mut self, id: &str) -> Result<Self, RuntimeError> {
-        let store = self.persistence.store.clone();
+impl AgentLease {
+    pub(crate) fn acquire(store: &dyn RuntimeStore, id: &str) -> Result<Self, RuntimeError> {
         let key = format!("agent:{id}");
         // The PID allows prompt crash reclamation. The suffix prevents a
         // delayed release from unlocking a newer claim in the same process.
@@ -29,7 +28,16 @@ impl RuntimeHandle {
             )));
         }
         let store = store.bind_writer(&key, &owner);
-        self.lease = Some(Arc::new(AgentLease { store, key, owner }));
+        Ok(Self { store, key, owner })
+    }
+}
+
+impl RuntimeHandle {
+    pub(crate) fn claim_agent(mut self, id: &str) -> Result<Self, RuntimeError> {
+        self.lease = Some(Arc::new(AgentLease::acquire(
+            self.persistence.store.as_ref(),
+            id,
+        )?));
         Ok(self)
     }
 
