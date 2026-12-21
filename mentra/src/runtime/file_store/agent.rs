@@ -102,26 +102,7 @@ struct ArchivedAccounting {
 
 impl AgentStore for FileRuntimeStore {
     fn initialize(&self) -> Result<(), RuntimeError> {
-        // With the SQLite store compiled out, an existing runtime.sqlite in
-        // this root means previous sessions live in a database this build
-        // cannot read. Starting an empty file store beside it would look
-        // exactly like silent data loss, so name the situation and the two
-        // ways out instead. With the feature on, the check would misfire:
-        // both defaults share this root, and running the file store beside
-        // a SQLite database is then a legitimate arrangement.
-        #[cfg(not(feature = "store-sqlite"))]
-        {
-            let sqlite_db = self.root().join("runtime.sqlite");
-            if sqlite_db.exists() {
-                return Err(RuntimeError::Store(format!(
-                    "'{}' holds an existing SQLite runtime store, but this build compiled \
-                     mentra without the `store-sqlite` feature; enable that feature to keep \
-                     reading it, or point the file store at a different root",
-                    sqlite_db.display()
-                )));
-            }
-        }
-
+        self.check_layout()?;
         // Validate the selected root before the first turn. A builder
         // never acquires agent leases or requeues existing deliveries.
         let agents_dir = self.agents_dir();
@@ -234,6 +215,7 @@ impl AgentStore for FileRuntimeStore {
         &self,
         agent_id: &str,
     ) -> Result<Option<crate::TurnAccounting>, RuntimeError> {
+        self.check_layout()?;
         // state.json is the commit point. Reading the checkpoint never
         // requires replaying the transcript or preparing recovery.
         #[derive(Deserialize)]
@@ -278,6 +260,7 @@ impl AgentStore for FileRuntimeStore {
     }
 
     fn load_agent(&self, agent_id: &str) -> Result<Option<LoadedAgentState>, RuntimeError> {
+        self.check_layout()?;
         let dir = self.agent_dir(agent_id);
         let Some(contents) = fs_util::read_optional(&dir.join(AGENT_FILE))? else {
             return Ok(None);
@@ -287,6 +270,7 @@ impl AgentStore for FileRuntimeStore {
     }
 
     fn delete_agent(&self, agent_id: &str) -> Result<(), RuntimeError> {
+        self.check_layout()?;
         let _claim = crate::runtime::handle::AgentLease::acquire(self, agent_id)?;
         self.forget_transcript_log(agent_id);
         let dir = self.agent_dir(agent_id);
@@ -349,6 +333,35 @@ impl AgentStore for FileRuntimeStore {
 }
 
 impl FileRuntimeStore {
+    /// Also runs on standalone reader and delete paths, which never
+    /// initialize a runtime and must not create a directory just to check it.
+    fn check_layout(&self) -> Result<(), RuntimeError> {
+        // With the SQLite store compiled out, an existing runtime.sqlite in
+        // this root means previous sessions live in a database this build
+        // cannot read. Starting an empty file store beside it would look
+        // exactly like silent data loss, so name the situation and the two
+        // ways out instead. With the feature on, the check would misfire:
+        // both defaults share this root, and running the file store beside
+        // a SQLite database is then a legitimate arrangement.
+        #[cfg(not(feature = "store-sqlite"))]
+        {
+            let sqlite_db = self.root().join("runtime.sqlite");
+            if sqlite_db
+                .try_exists()
+                .map_err(|e| store_error("check existing SQLite store", e))?
+            {
+                return Err(RuntimeError::Store(format!(
+                    "'{}' holds an existing SQLite runtime store, but this build compiled \
+                     mentra without the `store-sqlite` feature; enable that feature to keep \
+                     reading it, or point the file store at a different root",
+                    sqlite_db.display()
+                )));
+            }
+        }
+
+        Ok(())
+    }
+
     fn load_records(
         &self,
         identifier: Option<&str>,
@@ -363,6 +376,7 @@ impl FileRuntimeStore {
         &self,
         identifier: Option<&str>,
     ) -> Result<Vec<(std::path::PathBuf, AgentFile)>, RuntimeError> {
+        self.check_layout()?;
         let agents_dir = self.agents_dir();
         let entries = match std::fs::read_dir(&agents_dir) {
             Ok(entries) => entries,

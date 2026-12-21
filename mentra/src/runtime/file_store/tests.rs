@@ -1285,6 +1285,21 @@ fn an_existing_sqlite_store_is_diagnosed_not_shadowed() {
     std::fs::write(root.join("runtime.sqlite"), b"SQLite format 3\0").expect("plant database");
 
     let store = FileRuntimeStore::new(&root);
+    let reader = store.reader();
+    for error in [
+        reader.list_persisted_agents("default").err(),
+        reader.replay("old").err(),
+        reader.latest_turn_accounting("old").err(),
+        store.delete_agent("old").err(),
+    ] {
+        let error = error.expect("a standalone read or deletion must diagnose the database");
+        assert!(error.to_string().contains("store-sqlite"));
+    }
+    assert_eq!(
+        std::fs::read_dir(&root).unwrap().count(),
+        1,
+        "no new files or leases"
+    );
     let error = store
         .initialize()
         .expect_err("an unreadable existing store must be named, not shadowed");
