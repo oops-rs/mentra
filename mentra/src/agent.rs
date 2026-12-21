@@ -377,20 +377,7 @@ impl Agent {
         let runtime = runtime.rebind_persisted_runtime_identifier(Arc::<str>::from(
             state.record.runtime_identifier.as_str(),
         ));
-        let mut memory = AgentMemory::new(state.record.id.clone(), runtime.store(), state.memory);
-        let recovery = memory.recover()?;
-        if recovery.interrupted {
-            state.record.status = AgentStatus::Interrupted;
-            runtime.store().update_run_state(
-                recovery
-                    .interrupted_run_id
-                    .as_deref()
-                    .expect("recovery should include run id"),
-                "interrupted",
-                Some("recovered after interruption"),
-            )?;
-            runtime.store().save_agent_record(&state.record)?;
-        }
+        let (memory, _) = runtime.recover_claimed(&mut state.record, state.memory)?;
         let memory_view = memory.snapshot_view();
         let snapshot = AgentSnapshot {
             status: state.record.status.clone(),

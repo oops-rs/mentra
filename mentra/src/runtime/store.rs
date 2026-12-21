@@ -88,7 +88,19 @@ pub trait AgentStore: Send + Sync {
         true
     }
 
-    fn prepare_recovery(&self) -> Result<(), RuntimeError>;
+    /// Open or validate the selected backend. Initialization may create
+    /// storage, but must leave all existing agents and deliveries alone.
+    fn initialize(&self) -> Result<(), RuntimeError>;
+
+    /// Persist repairs and reconcile deliveries for one claimed agent.
+    /// This runs only on the private writer returned by LeaseStore.
+    #[doc(hidden)]
+    fn commit_recovery(
+        &self,
+        record: &PersistedAgentRecord,
+        memory: &AgentMemoryState,
+        report: &mut super::AgentRecovery,
+    ) -> Result<(), RuntimeError>;
     fn create_agent(
         &self,
         record: &PersistedAgentRecord,

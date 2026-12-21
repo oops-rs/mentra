@@ -1287,7 +1287,7 @@ fn an_existing_sqlite_store_is_diagnosed_not_shadowed() {
 
     let store = FileRuntimeStore::new(&root);
     let error = store
-        .prepare_recovery()
+        .initialize()
         .expect_err("an unreadable existing store must be named, not shadowed");
     let message = error.to_string();
     assert!(message.contains("runtime.sqlite"), "{message}");
@@ -1295,11 +1295,11 @@ fn an_existing_sqlite_store_is_diagnosed_not_shadowed() {
 }
 
 #[test]
-fn prepare_recovery_creates_the_store_home() {
+fn initialize_creates_the_store_home() {
     let root = temp_root("recovery");
     let store = FileRuntimeStore::new(&root);
     assert!(!root.exists(), "construction alone touches nothing");
 
-    store.prepare_recovery().expect("prepare recovery");
+    store.initialize().expect("prepare recovery");
     assert!(store.agents_dir().is_dir());
 }

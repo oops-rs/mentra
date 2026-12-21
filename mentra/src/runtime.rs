@@ -8,6 +8,7 @@ pub(crate) mod handle;
 mod hybrid_store;
 mod intrinsic;
 mod reader;
+mod recovery;
 mod skill;
 #[cfg(feature = "store-sqlite")]
 mod sqlite_store;
@@ -52,6 +53,7 @@ pub(crate) use handle::RuntimeHandle;
 pub use hybrid_store::HybridRuntimeStore;
 pub(crate) use intrinsic::RuntimeIntrinsicTool;
 pub use reader::StoreReader;
+pub use recovery::AgentRecovery;
 pub use skill::{SkillInfo, SkillLoadError, skill_root_key};
 #[cfg(feature = "store-sqlite")]
 pub use sqlite_store::SqliteRuntimeStore;

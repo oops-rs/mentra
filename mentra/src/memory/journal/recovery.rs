@@ -21,7 +21,7 @@ pub(crate) const INTERRUPTED_TOOL_CALL_RESULT: &str = "The process stopped while
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct RecoveryOutcome {
-    pub interrupted: bool,
+    pub changed: bool,
     pub interrupted_run_id: Option<String>,
 }
 

@@ -238,8 +238,17 @@ impl MemoryStore for HybridRuntimeStore {
 }
 
 impl AgentStore for HybridRuntimeStore {
-    fn prepare_recovery(&self) -> Result<(), RuntimeError> {
-        self.inner.prepare_recovery()
+    fn initialize(&self) -> Result<(), RuntimeError> {
+        self.inner.initialize()
+    }
+
+    fn commit_recovery(
+        &self,
+        record: &PersistedAgentRecord,
+        memory: &crate::memory::journal::AgentMemoryState,
+        report: &mut super::AgentRecovery,
+    ) -> Result<(), RuntimeError> {
+        self.inner.commit_recovery(record, memory, report)
     }
 
     fn create_agent(

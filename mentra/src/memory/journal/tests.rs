@@ -218,7 +218,7 @@ fn a_crash_before_any_assistant_commit_rolls_the_turn_back() {
 
     let outcome = memory.recover().expect("recover");
 
-    assert!(outcome.interrupted);
+    assert!(outcome.interrupted_run_id.is_some());
     assert!(memory.transcript().is_empty(), "nothing was committed");
     assert!(
         !memory.has_interrupted_turn(),
@@ -250,7 +250,7 @@ fn a_crash_while_tool_calls_ran_closes_each_call_and_keeps_the_turn_continuable(
 
     let outcome = memory.recover().expect("recover");
 
-    assert!(outcome.interrupted);
+    assert!(outcome.interrupted_run_id.is_some());
     assert!(memory.has_interrupted_turn());
     assert!(
         memory.resumable_user_message().is_none(),
@@ -457,7 +457,10 @@ fn state_recovered_by_an_older_version_is_repaired_on_load() {
 
     let outcome = memory.recover().expect("recover");
 
-    assert!(!outcome.interrupted, "no run was in progress");
+    assert!(
+        outcome.interrupted_run_id.is_none(),
+        "no run was in progress"
+    );
     assert!(memory.has_interrupted_turn());
     let history = memory.history();
     assert_eq!(history.len(), 3);

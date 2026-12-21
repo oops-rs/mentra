@@ -32,6 +32,27 @@ fn notification_state_from_raw(value: i64) -> DeliveryState {
     }
 }
 
+impl BackgroundState {
+    pub(super) fn recover(&mut self, id: &str, report: &mut crate::AgentRecovery) {
+        for ((agent_id, _), job) in &mut self.jobs {
+            if agent_id != id {
+                continue;
+            }
+            if job.task.status == crate::BackgroundTaskStatus::Running {
+                job.task.status = crate::BackgroundTaskStatus::Interrupted;
+                self.next_seq += 1;
+                job.updated_seq = self.next_seq;
+                report.interrupted_tasks += 1;
+            } else if job.notification_state == DeliveryState::Inflight {
+                report.requeued_notifications += 1;
+            } else {
+                continue;
+            }
+            job.notification_state = DeliveryState::Pending;
+        }
+    }
+}
+
 impl BackgroundStore for VolatileRuntimeStore {
     fn load_background_tasks(
         &self,

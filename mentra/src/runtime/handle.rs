@@ -48,7 +48,6 @@ pub struct RuntimeHandle {
     pub(crate) tooling: ToolingServices,
     pub(crate) runtime_intrinsics_enabled: bool,
     tool_audience: Option<ToolAudience>,
-    runtime_instance_id: String,
     persisted_runtime_identifier: Arc<str>,
     lease: Option<Arc<AgentLease>>,
     agent_contexts: Arc<RwLock<HashMap<String, AgentExecutionConfig>>>,
@@ -139,13 +138,7 @@ impl RuntimeHandle {
     /// [`Runtime`](crate::Runtime), rather than two runtimes that merely
     /// share configuration.
     ///
-    /// No field here is a stable per-instance identifier: `runtime_instance_id`
-    /// is scoped to the *process*, so every runtime built in one process
-    /// shares it, and `persisted_runtime_identifier` defaults to the same
-    /// string for every runtime that never set one. Identity is read off the
-    /// state a clone of one runtime's handle shares with its original instead
-    /// — `Arc::ptr_eq` is `true` exactly when both handles trace back to the
-    /// same `RuntimeHandle::new` call.
+    /// Only clones of one runtime share its provider registry.
     pub(crate) fn same_runtime_as(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.provider_registry, &other.provider_registry)
     }
@@ -203,7 +196,6 @@ impl RuntimeHandle {
             tooling: self.tooling.clone(),
             runtime_intrinsics_enabled: self.runtime_intrinsics_enabled,
             tool_audience: self.tool_audience.clone(),
-            runtime_instance_id: self.runtime_instance_id.clone(),
             persisted_runtime_identifier: self.persisted_runtime_identifier.clone(),
             lease: self.lease.clone(),
             agent_contexts: self.agent_contexts.clone(),
@@ -228,7 +220,6 @@ mod tests {
 
         let agent_contexts = handle.agent_contexts.clone();
         let provider_registry = handle.provider_registry.clone();
-        let runtime_instance_id = handle.runtime_instance_id.clone();
 
         let rebound = handle.rebind_persisted_runtime_identifier("persisted-workspace");
 
@@ -237,7 +228,6 @@ mod tests {
             "persisted-workspace"
         );
         assert_eq!(rebound.tool_audience(), Some(&audience));
-        assert_eq!(rebound.runtime_instance_id, runtime_instance_id);
         assert!(Arc::ptr_eq(&rebound.persistence.store, &store));
         assert!(Arc::ptr_eq(&rebound.persistence.memory, &memory));
         assert!(Arc::ptr_eq(&rebound.execution.executor, &executor));

@@ -309,12 +309,35 @@ impl AgentMemory {
     /// With no open run, state that an older version recovered — its
     /// transcript ending in calls nobody answered — is repaired the same way.
     pub fn recover(&mut self) -> Result<RecoveryOutcome, RuntimeError> {
+        let outcome = self.reconcile()?;
+        if outcome.changed {
+            self.persist()?;
+        }
+        Ok(outcome)
+    }
+
+    /// Stage the journal portion of an owned store recovery. The caller
+    /// commits this snapshot together with the run and delivery updates,
+    /// or discards this freshly loaded AgentMemory on failure.
+    pub(crate) fn prepare_restore(&mut self) -> Result<RecoveryOutcome, RuntimeError> {
+        let outcome = self.reconcile()?;
+        if outcome.changed {
+            self.state.revision = self.state.revision.saturating_add(1);
+            self.base_revision = self.state.revision;
+        }
+        Ok(outcome)
+    }
+
+    fn reconcile(&mut self) -> Result<RecoveryOutcome, RuntimeError> {
         let Some(run) = self.state.run.take() else {
             if let TurnState::Interrupted { unresolved } = TurnState::of(&self.state.transcript)
                 && !unresolved.is_empty()
             {
                 self.close_interrupted_turn(&unresolved);
-                self.persist()?;
+                return Ok(RecoveryOutcome {
+                    changed: true,
+                    interrupted_run_id: None,
+                });
             }
             return Ok(RecoveryOutcome::default());
         };
@@ -332,9 +355,8 @@ impl AgentMemory {
         }
 
         self.state.pending_turn = None;
-        self.persist()?;
         Ok(RecoveryOutcome {
-            interrupted: true,
+            changed: true,
             interrupted_run_id: Some(interrupted_run_id),
         })
     }

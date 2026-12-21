@@ -64,10 +64,7 @@ impl RuntimeHandle {
     /// default path policy when it is off.
     ///
     /// A builder may replace the store before it settles, so nothing here may
-    /// touch the disk: constructing either default only records a path, and
-    /// the first write (or recovery) is what creates anything. Recovery is
-    /// deferred to [`prepare_recovery`](Self::prepare_recovery), which the
-    /// builder calls once on whichever store the caller kept.
+    /// touch the disk. The builder initializes only the final store.
     pub fn new(runtime_intrinsics_enabled: bool) -> Self {
         #[cfg(feature = "store-sqlite")]
         let store: Arc<dyn RuntimeStore> =
@@ -79,7 +76,6 @@ impl RuntimeHandle {
         let hooks = RuntimeHooks::new().with_hook(AuditHook);
         let compaction: Arc<dyn crate::compaction::CompactionEngine> =
             Arc::new(StandardCompactionEngine);
-        let runtime_instance_id = format!("runtime-{}", std::process::id());
         let memory = Arc::new(MemoryEngine::new(store.clone(), hooks.clone()));
         let mut tool_registry = ToolRegistry::default();
         if runtime_intrinsics_enabled {
@@ -118,7 +114,6 @@ impl RuntimeHandle {
             },
             runtime_intrinsics_enabled,
             tool_audience: None,
-            runtime_instance_id,
             persisted_runtime_identifier: Arc::<str>::from("default"),
             lease: None,
             agent_contexts: Arc::new(RwLock::new(HashMap::new())),
@@ -126,29 +121,9 @@ impl RuntimeHandle {
         }
     }
 
-    /// Reconciles interrupted state on this handle's store and announces it.
-    ///
-    /// The builder calls this once, at the build boundary, because that is the
-    /// first moment the store is known to be final. Calling it earlier — from
-    /// [`new`](Self::new) or from [`rebind_store`](Self::rebind_store) — opens
-    /// a database the caller may be about to discard, and writes a second
-    /// `RecoveryPrepared` audit row that makes "how many times did this runtime
-    /// start?" unanswerable from the audit trail.
-    ///
-    /// Recovery is best-effort: a store that cannot reconcile its interrupted
-    /// state does not sink an otherwise usable runtime.
-    pub fn prepare_recovery(&self) {
-        let _ = self.persistence.store.prepare_recovery();
-        let _ = self.emit_hook(RuntimeHookEvent::RecoveryPrepared {
-            runtime_instance_id: self.runtime_instance_id.clone(),
-        });
-    }
-
     /// Returns a handle backed by `store` instead of this one's.
     ///
-    /// The replacement is not prepared here; see
-    /// [`prepare_recovery`](Self::prepare_recovery) for why that waits for the
-    /// build boundary.
+    /// Initialization waits for the build boundary.
     pub fn rebind_store(&self, store: Arc<dyn RuntimeStore>) -> Self {
         Self {
             execution: self.execution.clone(),
@@ -173,7 +148,6 @@ impl RuntimeHandle {
             tooling: share_tooling_services(&self.tooling),
             runtime_intrinsics_enabled: self.runtime_intrinsics_enabled,
             tool_audience: self.tool_audience.clone(),
-            runtime_instance_id: format!("runtime-{}", std::process::id()),
             persisted_runtime_identifier: self.persisted_runtime_identifier.clone(),
             lease: None,
             agent_contexts: Arc::new(RwLock::new(HashMap::new())),
@@ -216,7 +190,6 @@ impl RuntimeHandle {
             tooling: share_tooling_services(&self.tooling),
             runtime_intrinsics_enabled: self.runtime_intrinsics_enabled,
             tool_audience: self.tool_audience.clone(),
-            runtime_instance_id: format!("runtime-{}", std::process::id()),
             persisted_runtime_identifier: self.persisted_runtime_identifier.clone(),
             lease: None,
             agent_contexts: Arc::new(RwLock::new(HashMap::new())),
@@ -259,7 +232,6 @@ impl RuntimeHandle {
             tooling: share_tooling_services(&self.tooling),
             runtime_intrinsics_enabled: self.runtime_intrinsics_enabled,
             tool_audience: self.tool_audience.clone(),
-            runtime_instance_id: format!("runtime-{}", std::process::id()),
             persisted_runtime_identifier: self.persisted_runtime_identifier.clone(),
             lease: None,
             agent_contexts: Arc::new(RwLock::new(HashMap::new())),
@@ -299,7 +271,6 @@ impl RuntimeHandle {
             tooling: share_tooling_services(&self.tooling),
             runtime_intrinsics_enabled: self.runtime_intrinsics_enabled,
             tool_audience: self.tool_audience.clone(),
-            runtime_instance_id: format!("runtime-{}", std::process::id()),
             persisted_runtime_identifier: self.persisted_runtime_identifier.clone(),
             lease: None,
             agent_contexts: Arc::new(RwLock::new(HashMap::new())),
@@ -342,7 +313,6 @@ impl RuntimeHandle {
             tooling: share_tooling_services(&self.tooling),
             runtime_intrinsics_enabled: self.runtime_intrinsics_enabled,
             tool_audience: self.tool_audience.clone(),
-            runtime_instance_id: format!("runtime-{}", std::process::id()),
             persisted_runtime_identifier: self.persisted_runtime_identifier.clone(),
             lease: None,
             agent_contexts: Arc::new(RwLock::new(HashMap::new())),
@@ -385,7 +355,6 @@ impl RuntimeHandle {
             tooling: share_tooling_services(&self.tooling),
             runtime_intrinsics_enabled: self.runtime_intrinsics_enabled,
             tool_audience: self.tool_audience.clone(),
-            runtime_instance_id: format!("runtime-{}", std::process::id()),
             persisted_runtime_identifier: self.persisted_runtime_identifier.clone(),
             lease: None,
             agent_contexts: Arc::new(RwLock::new(HashMap::new())),
@@ -426,7 +395,6 @@ impl RuntimeHandle {
             tooling: share_tooling_services(&self.tooling),
             runtime_intrinsics_enabled: self.runtime_intrinsics_enabled,
             tool_audience: self.tool_audience.clone(),
-            runtime_instance_id: format!("runtime-{}", std::process::id()),
             persisted_runtime_identifier: runtime_identifier.into(),
             lease: None,
             agent_contexts: Arc::new(RwLock::new(HashMap::new())),
@@ -469,7 +437,6 @@ impl RuntimeHandle {
             tooling: share_tooling_services(&self.tooling),
             runtime_intrinsics_enabled: self.runtime_intrinsics_enabled,
             tool_audience: self.tool_audience.clone(),
-            runtime_instance_id: format!("runtime-{}", std::process::id()),
             persisted_runtime_identifier: self.persisted_runtime_identifier.clone(),
             lease: None,
             agent_contexts: Arc::new(RwLock::new(HashMap::new())),
@@ -507,7 +474,6 @@ impl RuntimeHandle {
             tooling: share_tooling_services(&self.tooling),
             runtime_intrinsics_enabled: self.runtime_intrinsics_enabled,
             tool_audience: self.tool_audience.clone(),
-            runtime_instance_id: format!("runtime-{}", std::process::id()),
             persisted_runtime_identifier: self.persisted_runtime_identifier.clone(),
             lease: None,
             agent_contexts: Arc::new(RwLock::new(HashMap::new())),

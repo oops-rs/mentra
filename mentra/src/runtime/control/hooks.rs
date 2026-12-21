@@ -54,8 +54,10 @@ pub enum RuntimeHookEvent {
         outcome: ToolAuthorizationOutcome,
         reason: Option<String>,
     },
-    RecoveryPrepared {
-        runtime_instance_id: String,
+    /// A claimed agent had durable state repaired.
+    AgentRecovered {
+        agent_id: String,
+        interrupted_run_id: Option<String>,
     },
     ModelRequestStarted {
         agent_id: String,
@@ -167,9 +169,7 @@ impl RuntimeHookEvent {
             Self::ToolAuthorizationStarted { agent_id, .. } => agent_id.clone(),
             Self::ToolAuthorizationFinished { agent_id, .. } => agent_id.clone(),
             Self::ToolAuthorizationBlocked { agent_id, .. } => agent_id.clone(),
-            Self::RecoveryPrepared {
-                runtime_instance_id,
-            } => runtime_instance_id.clone(),
+            Self::AgentRecovered { agent_id, .. } => agent_id.clone(),
             Self::ModelRequestStarted { agent_id, .. }
             | Self::ModelRequestFinished { agent_id, .. }
             | Self::ModelResponseFinished { agent_id, .. }
@@ -196,7 +196,7 @@ impl RuntimeHookEvent {
             Self::ToolAuthorizationStarted { .. } => "tool_authorization_started",
             Self::ToolAuthorizationFinished { .. } => "tool_authorization_finished",
             Self::ToolAuthorizationBlocked { .. } => "tool_authorization_blocked",
-            Self::RecoveryPrepared { .. } => "recovery_prepared",
+            Self::AgentRecovered { .. } => "agent_recovered",
             Self::ModelRequestStarted { .. } => "model_request_started",
             Self::ModelRequestFinished { .. } => "model_request_finished",
             Self::ModelResponseFinished { .. } => "model_response_finished",

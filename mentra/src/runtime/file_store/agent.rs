@@ -103,7 +103,7 @@ struct ArchivedAccounting {
 }
 
 impl AgentStore for FileRuntimeStore {
-    fn prepare_recovery(&self) -> Result<(), RuntimeError> {
+    fn initialize(&self) -> Result<(), RuntimeError> {
         // With the SQLite store compiled out, an existing runtime.sqlite in
         // this root means previous sessions live in a database this build
         // cannot read. Starting an empty file store beside it would look
@@ -124,15 +124,37 @@ impl AgentStore for FileRuntimeStore {
             }
         }
 
-        // Mirrors what opening the SQLite database does at build time: the
-        // store's home is created and writable, so a misconfigured root
-        // fails the build rather than the first turn. The queues the SQLite
-        // store reconciles here (team inbox, background notifications) are
-        // in-process for this store and start empty, and a lease dies with
-        // the process that held it.
+        // Validate the selected root before the first turn. A builder
+        // never acquires agent leases or requeues existing deliveries.
         let agents_dir = self.agents_dir();
         std::fs::create_dir_all(&agents_dir)
             .map_err(|error| store_error(&format!("create '{}'", agents_dir.display()), error))
+    }
+
+    fn commit_recovery(
+        &self,
+        record: &PersistedAgentRecord,
+        memory: &AgentMemoryState,
+        report: &mut crate::AgentRecovery,
+    ) -> Result<(), RuntimeError> {
+        use crate::runtime::RunStore;
+        self.check_writer()?;
+        // The working snapshot is the file store's commit point. Leave
+        // the interrupted run present until all fallible metadata writes
+        // have succeeded so a later claim can retry the repair.
+        if let Some(run_id) = &report.interrupted_run_id {
+            self.update_run_state(
+                run_id,
+                "interrupted",
+                Some(crate::runtime::recovery::INTERRUPTED_REASON),
+            )?;
+            self.save_record(record)?;
+        }
+        if report.journal_repaired {
+            self.save_memory(&record.id, memory)?;
+        }
+        self.volatile.recover_deliveries(record, report);
+        Ok(())
     }
 
     fn create_agent(

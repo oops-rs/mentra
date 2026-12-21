@@ -91,7 +91,7 @@ impl RuntimeBuilder {
 
     /// Replaces the runtime store implementation.
     ///
-    /// The default store is not opened on the way here. Recovery runs at build
+    /// The default store is not opened on the way here. Initialization runs at build
     /// time against whichever store the builder ends with, so a caller that
     /// supplies its own never has the machine-wide default database created
     /// underneath it.
@@ -627,7 +627,7 @@ impl RuntimeBuilder {
         let handle = self
             .handle
             .with_provider_registry(provider_registry.clone());
-        handle.prepare_recovery();
+        handle.persistence.store.initialize()?;
         Ok(Runtime {
             handle,
             provider_registry,
@@ -659,7 +659,7 @@ impl RuntimeBuilder {
         let handle = self
             .handle
             .with_provider_registry(provider_registry.clone());
-        handle.prepare_recovery();
+        handle.persistence.store.initialize()?;
         Ok(Runtime {
             handle,
             provider_registry,
@@ -900,16 +900,16 @@ mod tests {
             );
         }
         assert_eq!(
-            probe.recovery_preparations(),
+            probe.initializations(),
             1,
-            "recovery must run once, on the store the caller kept"
+            "initialization must run once, on the store the caller kept"
         );
         drop(runtime);
     }
 
     /// The async build boundary carries the same guarantee as the sync one.
     #[tokio::test]
-    async fn an_async_build_prepares_recovery_once_on_the_caller_store() {
+    async fn an_async_build_initializes_once_on_the_caller_store() {
         let store = VolatileRuntimeStore::new();
         let probe = store.clone();
 
@@ -920,15 +920,14 @@ mod tests {
             .await
             .expect("builds");
 
-        assert_eq!(probe.recovery_preparations(), 1);
+        assert_eq!(probe.initializations(), 1);
         drop(runtime);
     }
 
-    /// Deferring recovery must not skip it: a build that keeps the default
-    /// store still reconciles interrupted state, which for SQLite means the
-    /// database is opened and its schema created.
+    /// A build that keeps the default store still opens it and validates
+    /// its schema. Only an explicit claim can reconcile interrupted work.
     #[test]
-    fn a_default_build_still_prepares_recovery() {
+    fn a_default_build_initializes_the_store() {
         let runtime = RuntimeBuilder::new(false)
             .with_provider_instance(StubProvider)
             .build()
@@ -946,7 +945,7 @@ mod tests {
         drop(runtime);
     }
 
-    /// Recovery belongs to the build boundary, not to assembly: until `build`
+    /// Initialization belongs to the build boundary. Until `build`
     /// settles which store survives, nothing may be prepared.
     #[test]
     fn assembling_a_builder_prepares_nothing() {
@@ -958,7 +957,7 @@ mod tests {
             .with_provider_instance(StubProvider);
 
         assert_eq!(
-            probe.recovery_preparations(),
+            probe.initializations(),
             0,
             "a store is only prepared once the builder is done being reconfigured"
         );
@@ -983,11 +982,11 @@ mod tests {
             .expect("builds");
 
         assert_eq!(
-            discarded_probe.recovery_preparations(),
+            discarded_probe.initializations(),
             0,
             "a store the builder threw away must not have been opened"
         );
-        assert_eq!(kept_probe.recovery_preparations(), 1);
+        assert_eq!(kept_probe.initializations(), 1);
         drop(runtime);
     }
 }

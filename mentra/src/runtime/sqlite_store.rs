@@ -1,6 +1,7 @@
 //! The SQLite-backed [`RuntimeStore`], mentra's default persistent store.
 
 mod reader;
+mod recovery;
 
 use std::{
     path::{Path, PathBuf},
@@ -830,57 +831,17 @@ impl SqliteRuntimeStore {
 }
 
 impl AgentStore for SqliteRuntimeStore {
-    fn prepare_recovery(&self) -> Result<(), RuntimeError> {
-        let mut conn = self.open()?;
-        let tx = conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(sqlite_error)?;
+    fn initialize(&self) -> Result<(), RuntimeError> {
+        self.open().map(drop)
+    }
 
-        tx.execute(
-            "UPDATE team_inbox SET delivery_state = ?1 WHERE delivery_state = ?2",
-            params![DELIVERY_PENDING, DELIVERY_INFLIGHT],
-        )
-        .map_err(sqlite_error)?;
-        tx.execute(
-            "UPDATE background_jobs SET notification_state = ?1 WHERE notification_state = ?2",
-            params![DELIVERY_PENDING, DELIVERY_INFLIGHT],
-        )
-        .map_err(sqlite_error)?;
-
-        {
-            let mut stmt = tx
-                .prepare("SELECT agent_id, id, payload_json FROM background_jobs")
-                .map_err(sqlite_error)?;
-            let rows = stmt
-                .query_map([], |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, String>(2)?,
-                    ))
-                })
-                .map_err(sqlite_error)?;
-            for row in rows {
-                let (agent_id, id, payload) = row.map_err(sqlite_error)?;
-                let mut task: BackgroundTaskSummary = from_json(&payload)?;
-                if task.status == BackgroundTaskStatus::Running {
-                    task.status = BackgroundTaskStatus::Interrupted;
-                    tx.execute(
-                        "UPDATE background_jobs SET payload_json = ?3, notification_state = ?4, notification_seq = (SELECT COALESCE(MAX(notification_seq), 0) + 1 FROM background_jobs), updated_at = ?5 WHERE agent_id = ?1 AND id = ?2",
-                        params![agent_id, id, to_json(&task)?, DELIVERY_PENDING, now_secs()],
-                    )
-                    .map_err(sqlite_error)?;
-                }
-            }
-        }
-
-        tx.execute(
-            "DELETE FROM leases WHERE expires_at <= ?1",
-            params![now_secs()],
-        )
-        .map_err(sqlite_error)?;
-        prune_stale_runtime_leases(&tx)?;
-        tx.commit().map_err(sqlite_error)
+    fn commit_recovery(
+        &self,
+        record: &PersistedAgentRecord,
+        memory: &AgentMemoryState,
+        report: &mut super::AgentRecovery,
+    ) -> Result<(), RuntimeError> {
+        self.recover_owned(record, memory, report)
     }
 
     fn create_agent(
@@ -1181,9 +1142,22 @@ impl LeaseStore for SqliteRuntimeStore {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(sqlite_error)?;
         let now = now_secs();
-        tx.execute("DELETE FROM leases WHERE expires_at <= ?1", params![now])
+        // Touch only the key being claimed. Live claims never expire.
+        let previous: Option<(String, i64)> = tx
+            .query_row(
+                "SELECT owner, expires_at FROM leases WHERE key=?1",
+                [key],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
             .map_err(sqlite_error)?;
-        prune_stale_runtime_leases(&tx)?;
+        if let Some((previous, until)) = previous {
+            if until > now && !runtime_owner_is_stale(&previous) {
+                return Ok(false);
+            }
+            tx.execute("DELETE FROM leases WHERE key = ?1", [key])
+                .map_err(sqlite_error)?;
+        }
         let inserted = tx
             .execute(
                 "INSERT OR IGNORE INTO leases (key, owner, expires_at) VALUES (?1, ?2, ?3)",
@@ -1754,29 +1728,6 @@ fn to_sql_error(error: RuntimeError) -> rusqlite::Error {
         rusqlite::types::Type::Text,
         Box::new(std::io::Error::other(error.to_string())),
     )
-}
-
-fn prune_stale_runtime_leases(tx: &rusqlite::Transaction<'_>) -> Result<(), RuntimeError> {
-    let mut stmt = tx
-        .prepare("SELECT key, owner FROM leases")
-        .map_err(sqlite_error)?;
-    let leases = stmt
-        .query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })
-        .map_err(sqlite_error)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(sqlite_error)?;
-    drop(stmt);
-
-    for (key, owner) in leases {
-        if runtime_owner_is_stale(&owner) {
-            tx.execute("DELETE FROM leases WHERE key = ?1", params![key])
-                .map_err(sqlite_error)?;
-        }
-    }
-
-    Ok(())
 }
 
 fn runtime_owner_is_stale(owner: &str) -> bool {

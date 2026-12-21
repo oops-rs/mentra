@@ -105,7 +105,7 @@ struct VolatileState {
     #[cfg(test)]
     fail_next_agent_record_save: bool,
     #[cfg(test)]
-    recovery_preparations: usize,
+    initializations: usize,
 }
 
 /// An in-memory [`RuntimeStore`](super::RuntimeStore) that leaves no durable
@@ -143,12 +143,22 @@ impl VolatileRuntimeStore {
         self.lock().fail_next_agent_record_save = true;
     }
 
-    /// How many times recovery has been prepared on this store, counted across
-    /// every clone. Lets a test see *when* a runtime prepares recovery, and on
-    /// which store.
+    /// Count initializations across all clones, for builder tests.
     #[cfg(test)]
-    pub(crate) fn recovery_preparations(&self) -> usize {
-        self.lock().recovery_preparations
+    pub(crate) fn initializations(&self) -> usize {
+        self.lock().initializations
+    }
+
+    pub(super) fn recover_deliveries(
+        &self,
+        record: &PersistedAgentRecord,
+        report: &mut super::AgentRecovery,
+    ) {
+        let mut state = self.lock();
+        state.background.recover(&record.id, report);
+        report.requeued_messages = state
+            .team
+            .recover(&record.config.team.team_dir, &record.name);
     }
 
     fn writer_lock(&self) -> Result<MutexGuard<'_, VolatileState>, RuntimeError> {
@@ -184,14 +194,44 @@ impl AgentStore for VolatileRuntimeStore {
         false
     }
 
-    fn prepare_recovery(&self) -> Result<(), RuntimeError> {
-        // Nothing to recover: a volatile store never survives a process
-        // restart, so there is no interrupted state to reconcile. The count
-        // is the only trace, and exists so a test can pin down when the
-        // runtime prepares recovery.
+    fn initialize(&self) -> Result<(), RuntimeError> {
         #[cfg(test)]
         {
-            self.lock().recovery_preparations += 1;
+            self.lock().initializations += 1;
+        }
+        Ok(())
+    }
+
+    fn commit_recovery(
+        &self,
+        record: &PersistedAgentRecord,
+        memory: &AgentMemoryState,
+        report: &mut super::AgentRecovery,
+    ) -> Result<(), RuntimeError> {
+        let mut state = self.writer_lock()?;
+        let id = &record.id;
+        if let Some(run_id) = &report.interrupted_run_id {
+            if let Some(run) = state.runs.get_mut(run_id) {
+                run.state = "interrupted".into();
+                run.error = Some(super::recovery::INTERRUPTED_REASON.into());
+            }
+            state.agents.insert(id.clone(), record.clone());
+        }
+        if report.journal_repaired {
+            state.agent_memory.insert(id.clone(), memory.clone());
+        }
+        state.background.recover(id, report);
+        // Two live conversations can use the same team name and directory.
+        // Never take the inbox away from the other consumer.
+        if !state.agents.values().any(|a| {
+            a.id != *id
+                && a.name == record.name
+                && a.config.team.team_dir == record.config.team.team_dir
+                && state.leases.contains_key(&format!("agent:{}", a.id))
+        }) {
+            report.requeued_messages = state
+                .team
+                .recover(&record.config.team.team_dir, &record.name);
         }
         Ok(())
     }

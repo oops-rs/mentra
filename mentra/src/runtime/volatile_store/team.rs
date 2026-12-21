@@ -24,6 +24,23 @@ pub(super) struct TeamState {
     requests: HashMap<String, (String, TeamProtocolRequestSummary)>,
 }
 
+impl TeamState {
+    pub(super) fn recover(&mut self, dir: &Path, name: &str) -> usize {
+        let team = path_key(dir);
+        let mut requeued = 0;
+        for entry in &mut self.inbox {
+            if entry.team_dir == team
+                && entry.recipient == name
+                && entry.delivery_state == DeliveryState::Inflight
+            {
+                entry.delivery_state = DeliveryState::Pending;
+                requeued += 1;
+            }
+        }
+        requeued
+    }
+}
+
 impl TeamStore for VolatileRuntimeStore {
     fn unread_team_count(&self, team_dir: &Path, agent_name: &str) -> Result<usize, RuntimeError> {
         let state = self.lock();
@@ -101,16 +118,7 @@ impl TeamStore for VolatileRuntimeStore {
     }
 
     fn requeue_team_inbox(&self, team_dir: &Path, agent_name: &str) -> Result<(), RuntimeError> {
-        let mut state = self.lock();
-        let key = path_key(team_dir);
-        for entry in state.team.inbox.iter_mut() {
-            if entry.team_dir == key
-                && entry.recipient == agent_name
-                && entry.delivery_state == DeliveryState::Inflight
-            {
-                entry.delivery_state = DeliveryState::Pending;
-            }
-        }
+        self.lock().team.recover(team_dir, agent_name);
         Ok(())
     }
 
