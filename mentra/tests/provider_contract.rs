@@ -92,3 +92,91 @@ fn replacing_a_preset_drops_its_old_embedding_credentials() {
     assert!(registry.embedding_provider().is_none());
     assert_eq!(registry.descriptors().len(), 1);
 }
+
+#[derive(Default)]
+struct Chained {
+    turns: std::sync::atomic::AtomicUsize,
+    refuse: bool,
+}
+
+#[async_trait]
+impl Provider for Chained {
+    fn descriptor(&self) -> ProviderDescriptor {
+        ProviderDescriptor::new("stateful")
+    }
+    fn fresh_conversation_scope(&self) -> Result<ProviderSessionScope, ProviderError> {
+        if self.refuse {
+            return Err(ProviderError::InvalidRequest(
+                "cannot isolate conversation".into(),
+            ));
+        }
+        Ok(ProviderSessionScope::new(Self::default()))
+    }
+    async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {
+        Ok(Vec::new())
+    }
+    async fn stream(&self, request: Request<'_>) -> Result<ProviderEventStream, ProviderError> {
+        let index = self.turns.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        Ok(provider_event_stream_from_response(Response {
+            id: format!("r{index}"),
+            model: request.model.into_owned(),
+            role: Role::Assistant,
+            content: vec![ContentBlock::text(index.to_string())],
+            stop_reason: None,
+            usage: None,
+        }))
+    }
+}
+
+fn ring_runtime(refuse: bool) -> Runtime {
+    let member: Arc<dyn Provider> = Arc::new(Chained {
+        refuse,
+        ..Default::default()
+    });
+    let ring =
+        provider_core::GatewayRing::new([member], provider_core::GatewayRingPolicy::sticky())
+            .unwrap();
+    Runtime::empty_builder()
+        .with_store(VolatileRuntimeStore::new())
+        .with_provider_instance(ring)
+        .build()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn gateway_members_isolate_each_agents_response_chain() {
+    let runtime = ring_runtime(false);
+    let model = ModelInfo::new("model", "stateful");
+    let mut a = runtime.spawn("a", model.clone()).unwrap();
+    let mut b = runtime.spawn("b", model).unwrap();
+    for (agent, expected) in [(&mut a, "1"), (&mut b, "1")] {
+        assert_eq!(
+            agent
+                .send(vec![ContentBlock::text("turn")])
+                .await
+                .unwrap()
+                .text(),
+            expected
+        );
+    }
+    assert_eq!(
+        a.send(vec![ContentBlock::text("next")])
+            .await
+            .unwrap()
+            .text(),
+        "2"
+    );
+}
+
+#[test]
+fn failed_conversation_isolation_does_not_reuse_the_shared_member() {
+    let runtime = ring_runtime(true);
+    let error = runtime
+        .spawn("a", ModelInfo::new("model", "stateful"))
+        .err();
+    assert!(matches!(
+        error,
+        Some(mentra::error::RuntimeError::FailedToCreateProviderSessionScope(_))
+    ));
+    assert!(runtime.list_persisted_agents("default").unwrap().is_empty());
+}

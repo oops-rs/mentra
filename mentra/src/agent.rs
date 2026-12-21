@@ -271,7 +271,7 @@ impl Agent {
         // This agent's own conversation on the provider, so its response
         // chain and turn affinity are not the ones the last agent left
         // behind. See `crate::provider::conversation_scoped`.
-        let provider = crate::provider::conversation_scoped(provider);
+        let provider = crate::provider::conversation_scoped(provider)?;
         let agent_id = format!(
             "agent-{:x}-{}",
             std::time::SystemTime::now()
@@ -373,7 +373,7 @@ impl Agent {
         // As in `new`: a resumed agent resumes a transcript, not a chain — no
         // chain head is persisted — so it starts on its own conversation
         // rather than inheriting whatever the shared scope holds right now.
-        let provider = crate::provider::conversation_scoped(provider);
+        let provider = crate::provider::conversation_scoped(provider)?;
         let runtime = runtime.rebind_persisted_runtime_identifier(Arc::<str>::from(
             state.record.runtime_identifier.as_str(),
         ));
@@ -477,7 +477,7 @@ impl Agent {
             self.runtime
                 .get_provider(Some(&model.provider))
                 .ok_or_else(|| RuntimeError::ProviderNotFound(Some(model.provider.clone())))?,
-        );
+        )?;
         self.model = model.id;
         self.context_window = model.context_window;
         self.provider_id = provider.descriptor().id;

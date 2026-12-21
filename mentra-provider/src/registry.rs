@@ -160,6 +160,33 @@ impl ProviderSessionScope {
         }
     }
 
+    /// Give one conversation independent response state. A stateless
+    /// adapter can explicitly decline, in which case its transport is
+    /// reused. Any failure to create promised isolation is propagated.
+    pub fn for_conversation(
+        provider: Arc<dyn Provider>,
+    ) -> Result<Arc<dyn Provider>, ProviderError> {
+        match provider.fresh_conversation_scope() {
+            Ok(scope) => scope.matching_provider(provider.as_ref()),
+            Err(ProviderError::UnsupportedCapability(_)) => Ok(provider),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub(crate) fn matching_provider(
+        self,
+        source: &dyn Provider,
+    ) -> Result<Arc<dyn Provider>, ProviderError> {
+        let expected = source.descriptor().id;
+        let actual = self.descriptor().id;
+        if actual != expected {
+            return Err(ProviderError::InvalidRequest(format!(
+                "provider scope changed identity from '{expected}' to '{actual}'"
+            )));
+        }
+        Ok(self.into_provider())
+    }
+
     /// Take the existing shared provider without an additional allocation.
     pub fn into_provider(self) -> Arc<dyn Provider> {
         self.inner

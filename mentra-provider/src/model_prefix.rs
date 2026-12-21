@@ -58,7 +58,7 @@ impl StripModelPrefix {
 
     fn rewrap(&self, inner: ProviderSessionScope) -> ProviderSessionScope {
         ProviderSessionScope::new(Self {
-            inner: Arc::new(inner),
+            inner: inner.into_provider(),
             prefix: Arc::clone(&self.prefix),
         })
     }

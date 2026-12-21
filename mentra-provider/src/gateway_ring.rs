@@ -465,6 +465,28 @@ impl GatewayRing {
         }
     }
 
+    /// Every member can hold a response chain, including a cold fallback.
+    /// Only the members change. Rotation health remains common to all users.
+    fn scoped_members(
+        &self,
+        make: impl Fn(&Arc<dyn Provider>) -> Result<Arc<dyn Provider>, ProviderError>,
+    ) -> Result<ProviderSessionScope, ProviderError> {
+        let members = self
+            .members
+            .iter()
+            .map(|m| {
+                Ok(Member {
+                    provider: make(&m.provider)?,
+                    label: m.label.clone(),
+                })
+            })
+            .collect::<Result<Arc<[Member]>, ProviderError>>()?;
+        Ok(ProviderSessionScope::new(Self {
+            members,
+            ..self.clone()
+        }))
+    }
+
     fn streak_of(&self, index: usize) -> u32 {
         self.health().streak_of(index)
     }
@@ -534,24 +556,11 @@ impl Provider for GatewayRing {
     }
 
     fn fresh_session_scope(&self) -> Result<ProviderSessionScope, ProviderError> {
-        let members = self
-            .members
-            .iter()
-            .map(|member| {
-                member.provider.fresh_session_scope().map(|scope| Member {
-                    provider: Arc::new(scope),
-                    label: member.label.clone(),
-                })
-            })
-            .collect::<Result<Arc<[Member]>, _>>()?;
-        Ok(ProviderSessionScope::new(Self {
-            members,
-            definition: self.definition.clone(),
-            policy: self.policy,
-            first_event_timeout: self.first_event_timeout,
-            health: Arc::clone(&self.health),
-            observer: self.observer.clone(),
-        }))
+        self.scoped_members(|p| p.fresh_session_scope()?.matching_provider(p.as_ref()))
+    }
+
+    fn fresh_conversation_scope(&self) -> Result<ProviderSessionScope, ProviderError> {
+        self.scoped_members(|p| ProviderSessionScope::for_conversation(p.clone()))
     }
 
     async fn stream(&self, request: Request<'_>) -> Result<ProviderEventStream, ProviderError> {

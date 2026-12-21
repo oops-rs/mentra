@@ -61,30 +61,12 @@ pub use mentra_provider::presets::{
     anthropic, gemini, lmstudio, ollama, openai, openai_compatible, openrouter,
 };
 
-/// Gives one agent its own conversation on the provider it was handed.
-///
-/// Every agent owns a transcript, so every agent owns the state that answers
-/// questions about that transcript: where its response chain is, and which
-/// turn the endpoint routed it to. A registry hands out one `Arc` per
-/// provider, so without this two agents built from the same registry entry
-/// read and overwrite each other's — and a host that runs a conversation per
-/// chat has each chat chaining from whichever one answered last.
-///
-/// The transport is deliberately not split. A cached websocket describes the
-/// endpoint rather than the exchange, and an agent-per-turn host would
-/// otherwise pay a handshake per turn; [`Provider::fresh_session_scope`]
-/// remains the way to separate that too.
-///
-/// A provider that declines keeps the scope it was handed. Declining is not a
-/// failure to report: minting is defined as local and synchronous, so there is
-/// no transport error to surface, and the one defined refusal —
-/// `UnsupportedCapability` — says the provider holds no per-conversation state,
-/// which is true of every provider that does not chain.
-pub(crate) fn conversation_scoped(provider: Arc<dyn Provider>) -> Arc<dyn Provider> {
-    match provider.fresh_conversation_scope() {
-        Ok(scope) => scope.into_provider(),
-        Err(_) => provider,
-    }
+/// Every agent gets an independent response chain with the same identity.
+pub(crate) fn conversation_scoped(
+    provider: Arc<dyn Provider>,
+) -> Result<Arc<dyn Provider>, crate::error::RuntimeError> {
+    ProviderSessionScope::for_conversation(provider)
+        .map_err(crate::error::RuntimeError::FailedToCreateProviderSessionScope)
 }
 
 /// Per-runtime overrides shared by inference and compaction. Settle once
@@ -188,8 +170,8 @@ mod conversation_scope_tests {
         let minted = Arc::new(AtomicUsize::new(0));
         let shared: Arc<dyn Provider> = Arc::new(Minting(Arc::clone(&minted)));
 
-        let first = conversation_scoped(Arc::clone(&shared));
-        let second = conversation_scoped(Arc::clone(&shared));
+        let first = conversation_scoped(Arc::clone(&shared)).unwrap();
+        let second = conversation_scoped(Arc::clone(&shared)).unwrap();
 
         assert_eq!(minted.load(Ordering::SeqCst), 2);
         assert!(!Arc::ptr_eq(&first, &shared));
@@ -200,7 +182,7 @@ mod conversation_scope_tests {
     fn a_provider_that_declines_keeps_the_scope_it_was_handed() {
         let shared: Arc<dyn Provider> = Arc::new(Declining);
 
-        let scoped = conversation_scoped(Arc::clone(&shared));
+        let scoped = conversation_scoped(Arc::clone(&shared)).unwrap();
 
         // Not an error path: a provider that does not chain has nothing to
         // separate, and wrapping it would allocate for nothing.
