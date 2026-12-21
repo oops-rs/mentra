@@ -84,7 +84,8 @@ similar = "2.7.0"
 unicode-normalization = "0.1.24"
 
 [dev-dependencies]
-criterion = { version = "0.5", features = ["async_tokio"] }
+# The benchmarks drive Tokio directly and use Criterion's Cargo entry point.
+criterion = { version = "0.5", default-features = false, features = ["cargo_bench_support"] }
 # The public API tests construct model timestamps even without OAuth.
 jiff.workspace = true
 # `start_paused` lets retry tests assert long schedules without waiting them out.
