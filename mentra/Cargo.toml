@@ -27,7 +27,7 @@ responses-websocket = ["mentra-provider/responses-websocket"]
 # drops rusqlite (and its bundled SQLite) from the tree; the builder's
 # default persistent store is then the file-backed one.
 store-sqlite = ["dep:rusqlite", "dep:windows-sys"]
-openai-oauth = ["dep:ring"]
+openai-oauth = ["dep:base64", "dep:jiff", "dep:ring"]
 # Default-off: the A2A (Agent2Agent protocol v1.0) client and its tool bridge,
 # `mentra::a2a`. Off by default because no caller who linked mentra before it
 # existed reaches a remote agent, and it brings the `a2a-lf` wire types (and
@@ -39,7 +39,7 @@ a2a = ["dep:a2a_lf"]
 test-utils = []
 
 [dependencies]
-jiff.workspace = true
+jiff = { workspace = true, optional = true }
 mentra-provider = { version = "0.11.1", path = "../mentra-provider", default-features = false }
 # Let the host opt into Tokio's parking_lot backend. With Tokio 1.55
 # that optional feature requires Rust 1.95, above our Rust 1.88 floor.
@@ -56,7 +56,7 @@ serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.149"
 async-trait = "0.1.89"
 futures-util = { version = "0.3.31", default-features = false, features = ["std"] }
-base64 = "0.22.1"
+base64 = { version = "0.22.1", optional = true }
 directories = "6.0.0"
 rusqlite = { version = "0.39", features = ["bundled"], optional = true }
 thiserror = "2.0.18"
@@ -66,7 +66,6 @@ thiserror = "2.0.18"
 fs2 = "0.4"
 same-file = "1.0.6"
 strum = { version = "0.27", features = ["derive"] }
-libc = "0.2"
 regex = "1.12.2"
 rand = "0.9.2"
 ring = { version = "0.17.14", optional = true }
@@ -83,8 +82,13 @@ unicode-normalization = "0.1.24"
 
 [dev-dependencies]
 criterion = { version = "0.5", features = ["async_tokio"] }
+# The public API tests construct model timestamps even without OAuth.
+jiff.workspace = true
 # `start_paused` lets retry tests assert long schedules without waiting them out.
 tokio = { version = "1.50.0", features = ["test-util"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Threading"], optional = true }
