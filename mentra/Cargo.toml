@@ -41,8 +41,10 @@ test-utils = []
 [dependencies]
 jiff.workspace = true
 mentra-provider = { version = "0.11.1", path = "../mentra-provider", default-features = false }
+# Let the host opt into Tokio's parking_lot backend. With Tokio 1.55
+# that optional feature requires Rust 1.95, above our Rust 1.88 floor.
 tokio = { version = "1.53.3", features = [
-    "fs", "io-util", "macros", "net", "parking_lot", "process", "rt-multi-thread", "sync", "time",
+    "fs", "io-util", "macros", "net", "process", "rt-multi-thread", "sync", "time",
 ] }
 reqwest = { version = "0.12.23", default-features = false, features = [
     "json",
