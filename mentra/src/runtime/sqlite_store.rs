@@ -26,7 +26,7 @@ use crate::{
 use super::error::RuntimeError;
 use super::store::{
     AgentStore, AuditStore, LeaseStore, LoadedAgentState, PermissionRuleContext,
-    PermissionRuleStore, PersistedAgentRecord, Preview, RunStore, TaskStateSnapshot, TaskStore,
+    PermissionRuleStore, PersistedAgentRecord, Preview, RunStore, TaskStore,
     canonicalize_permission_rules, default_store_dir, next_id, now_secs,
 };
 
@@ -1111,29 +1111,6 @@ impl TaskStore for SqliteRuntimeStore {
     fn load_tasks(&self, namespace: &Path) -> Result<Vec<TaskItem>, RuntimeError> {
         let conn = self.open()?;
         self.load_tasks_from_conn(&conn, namespace)
-    }
-
-    fn capture_tasks(&self, namespace: &Path) -> Result<TaskStateSnapshot, RuntimeError> {
-        Ok(TaskStateSnapshot {
-            tasks: self.load_tasks(namespace)?,
-        })
-    }
-
-    fn restore_tasks(
-        &self,
-        namespace: &Path,
-        snapshot: &TaskStateSnapshot,
-    ) -> Result<(), RuntimeError> {
-        self.replace_tasks(namespace, &snapshot.tasks)
-    }
-
-    fn replace_tasks(&self, namespace: &Path, tasks: &[TaskItem]) -> Result<(), RuntimeError> {
-        let mut conn = self.open()?;
-        let tx = conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(sqlite_error)?;
-        self.replace_tasks_in_conn(&tx, namespace, tasks)?;
-        tx.commit().map_err(sqlite_error)
     }
 
     fn mutate(

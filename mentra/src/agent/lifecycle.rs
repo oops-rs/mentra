@@ -106,10 +106,7 @@ impl Agent {
         if matches!(start, RunStart::Continuation) && !self.memory.has_interrupted_turn() {
             return Err(RuntimeError::NoInterruptedTurn);
         }
-        self.refresh_tasks_from_disk()?;
-        let tasks_before_run = self.tasks.clone();
         let rounds_before_run = self.rounds_since_task;
-        let task_disk_state = self.capture_task_disk_state()?;
         let run_id = self.start_run_checkpoint(options.model_budget())?;
         match start {
             RunStart::UserTurn(message) => self.memory.begin_run(run_id, message)?,
@@ -178,10 +175,14 @@ impl Agent {
                     self.requeue_inflight_steering();
                     self.requeue_inflight_team_messages()?;
                     self.requeue_inflight_background_notifications();
-                    self.restore_task_state(tasks_before_run, rounds_before_run, &task_disk_state)?;
+                    self.rounds_since_task = rounds_before_run;
                     self.memory.rollback_failed_run()?;
                     self.auto_compact_floor = None;
                 }
+                // The task board is shared. Only its own mutations are
+                // transactional. Refresh our cache without replacing someone
+                // else's work or masking the original failure on a read error.
+                let _ = self.refresh_tasks_from_disk();
                 self.sync_memory_snapshot();
                 let message = error.to_string();
                 self.set_status(AgentStatus::Failed(message.clone()));

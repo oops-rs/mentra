@@ -13,7 +13,7 @@ use crate::{
 };
 
 use super::{
-    super::store::{AuditStore, TaskStateSnapshot, TaskStore},
+    super::store::{AuditStore, TaskStore},
     FileRuntimeStore, RuntimeError,
 };
 use crate::runtime::TaskItem;
@@ -21,22 +21,6 @@ use crate::runtime::TaskItem;
 impl TaskStore for FileRuntimeStore {
     fn load_tasks(&self, namespace: &Path) -> Result<Vec<TaskItem>, RuntimeError> {
         self.volatile.load_tasks(namespace)
-    }
-
-    fn capture_tasks(&self, namespace: &Path) -> Result<TaskStateSnapshot, RuntimeError> {
-        self.volatile.capture_tasks(namespace)
-    }
-
-    fn restore_tasks(
-        &self,
-        namespace: &Path,
-        snapshot: &TaskStateSnapshot,
-    ) -> Result<(), RuntimeError> {
-        self.volatile.restore_tasks(namespace, snapshot)
-    }
-
-    fn replace_tasks(&self, namespace: &Path, tasks: &[TaskItem]) -> Result<(), RuntimeError> {
-        self.volatile.replace_tasks(namespace, tasks)
     }
 
     fn mutate(

@@ -1,6 +1,6 @@
 use std::{collections::HashMap, path::Path};
 
-use crate::runtime::{RuntimeError, TaskItem, TaskStateSnapshot, TaskStore};
+use crate::runtime::{RuntimeError, TaskItem, TaskStore};
 
 use super::{VolatileRuntimeStore, path_key};
 
@@ -20,28 +20,6 @@ impl TaskStore for VolatileRuntimeStore {
             .get(&path_key(namespace))
             .cloned()
             .unwrap_or_default())
-    }
-
-    fn capture_tasks(&self, namespace: &Path) -> Result<TaskStateSnapshot, RuntimeError> {
-        Ok(TaskStateSnapshot {
-            tasks: self.load_tasks(namespace)?,
-        })
-    }
-
-    fn restore_tasks(
-        &self,
-        namespace: &Path,
-        snapshot: &TaskStateSnapshot,
-    ) -> Result<(), RuntimeError> {
-        self.replace_tasks(namespace, &snapshot.tasks)
-    }
-
-    fn replace_tasks(&self, namespace: &Path, tasks: &[TaskItem]) -> Result<(), RuntimeError> {
-        self.lock()
-            .tasks
-            .by_namespace
-            .insert(path_key(namespace), tasks.to_vec());
-        Ok(())
     }
 
     fn mutate(
@@ -107,7 +85,7 @@ mod tests {
     }
 
     #[test]
-    fn capture_and_restore_round_trip() {
+    fn explicit_replacement_round_trips_the_current_board() {
         let store = VolatileRuntimeStore::new();
         let namespace = PathBuf::from("/tmp/does-not-exist/tasks-2");
         let item = task(1, "first");
@@ -115,12 +93,12 @@ mod tests {
         store
             .replace_tasks(&namespace, std::slice::from_ref(&item))
             .expect("seed");
-        let snapshot = store.capture_tasks(&namespace).expect("capture");
+        let snapshot = store.load_tasks(&namespace).expect("read");
 
         store.replace_tasks(&namespace, &[]).expect("clear");
         assert!(store.load_tasks(&namespace).expect("load empty").is_empty());
 
-        store.restore_tasks(&namespace, &snapshot).expect("restore");
+        store.replace_tasks(&namespace, &snapshot).expect("replace");
         assert_eq!(
             store.load_tasks(&namespace).expect("load restored"),
             vec![item]

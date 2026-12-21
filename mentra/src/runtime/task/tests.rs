@@ -13,9 +13,7 @@ use serde_json::json;
 
 #[cfg(feature = "store-sqlite")]
 use crate::runtime::{HybridRuntimeStore, SqliteRuntimeStore};
-use crate::runtime::{
-    RuntimeError, TaskIntrinsicTool, TaskStateSnapshot, TaskStore, VolatileRuntimeStore,
-};
+use crate::runtime::{RuntimeError, TaskIntrinsicTool, TaskStore, VolatileRuntimeStore};
 
 /// The persistent store this build defaults to — the same seam the agent
 /// suites use, so the task harness exercises the SQLite task SQL under
@@ -56,18 +54,19 @@ fn concurrent_intrinsic_creates_serialize_through_sqlite_task_stores() {
 }
 
 #[test]
-fn custom_store_uses_the_source_compatible_default_mutate_fallback() {
-    let store = DefaultMutateStore::default();
-    let namespace = temp_namespace("default-mutate-fallback");
+fn custom_store_serializes_mutations_and_only_publishes_successes() {
+    assert_concurrent_creates(TransactionalStore::default());
+    let store = TransactionalStore::default();
+    let namespace = temp_namespace("custom-mutation");
 
     super::execute_with_store(
         &store,
         &TaskIntrinsicTool::Create,
-        json!({ "subject": "created through default mutate" }),
+        json!({ "subject": "created through mutate" }),
         &namespace,
         TaskAccess::Lead,
     )
-    .expect("default mutate fallback persists the intrinsic mutation");
+    .expect("custom store persists the intrinsic mutation");
 
     assert_eq!(store.load_tasks(&namespace).expect("load tasks").len(), 1);
     assert_eq!(store.replacements.load(Ordering::SeqCst), 1);
@@ -85,39 +84,25 @@ fn custom_store_uses_the_source_compatible_default_mutate_fallback() {
 }
 
 #[derive(Clone, Default)]
-struct DefaultMutateStore {
+struct TransactionalStore {
     tasks: Arc<Mutex<Vec<TaskItem>>>,
     replacements: Arc<AtomicUsize>,
 }
 
-impl TaskStore for DefaultMutateStore {
+impl TaskStore for TransactionalStore {
     fn load_tasks(&self, _namespace: &std::path::Path) -> Result<Vec<TaskItem>, RuntimeError> {
         Ok(self.tasks.lock().expect("task store poisoned").clone())
     }
 
-    fn capture_tasks(
-        &self,
-        namespace: &std::path::Path,
-    ) -> Result<TaskStateSnapshot, RuntimeError> {
-        Ok(TaskStateSnapshot {
-            tasks: self.load_tasks(namespace)?,
-        })
-    }
-
-    fn restore_tasks(
-        &self,
-        namespace: &std::path::Path,
-        snapshot: &TaskStateSnapshot,
-    ) -> Result<(), RuntimeError> {
-        self.replace_tasks(namespace, &snapshot.tasks)
-    }
-
-    fn replace_tasks(
+    fn mutate(
         &self,
         _namespace: &std::path::Path,
-        tasks: &[TaskItem],
+        mutation: &mut dyn FnMut(&mut Vec<TaskItem>) -> Result<(), RuntimeError>,
     ) -> Result<(), RuntimeError> {
-        *self.tasks.lock().expect("task store poisoned") = tasks.to_vec();
+        let mut tasks = self.tasks.lock().unwrap();
+        let mut working = tasks.clone();
+        mutation(&mut working)?;
+        *tasks = working;
         self.replacements.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }

@@ -11,8 +11,7 @@ use crate::{
     },
     runtime::{
         AgentStore, AuditStore, LeaseStore, LoadedAgentState, PermissionRuleContext,
-        PermissionRuleStore, PersistedAgentRecord, RunStore, SqliteRuntimeStore, TaskStateSnapshot,
-        TaskStore,
+        PermissionRuleStore, PersistedAgentRecord, RunStore, SqliteRuntimeStore, TaskStore,
     },
     session::{PermissionRuleAddress, PermissionRuleScope, permission::RememberedRule},
     team::{TeamMemberSummary, TeamMessage, TeamProtocolRequestSummary, TeamStore},
@@ -357,22 +356,6 @@ impl RunStore for HybridRuntimeStore {
 impl TaskStore for HybridRuntimeStore {
     fn load_tasks(&self, namespace: &Path) -> Result<Vec<TaskItem>, RuntimeError> {
         self.inner.load_tasks(namespace)
-    }
-
-    fn capture_tasks(&self, namespace: &Path) -> Result<TaskStateSnapshot, RuntimeError> {
-        self.inner.capture_tasks(namespace)
-    }
-
-    fn restore_tasks(
-        &self,
-        namespace: &Path,
-        snapshot: &TaskStateSnapshot,
-    ) -> Result<(), RuntimeError> {
-        self.inner.restore_tasks(namespace, snapshot)
-    }
-
-    fn replace_tasks(&self, namespace: &Path, tasks: &[TaskItem]) -> Result<(), RuntimeError> {
-        self.inner.replace_tasks(namespace, tasks)
     }
 
     fn mutate(

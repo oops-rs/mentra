@@ -60,11 +60,6 @@ pub struct LoadedAgentState {
     pub(crate) updated_at: Option<u64>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TaskStateSnapshot {
-    pub(crate) tasks: Vec<TaskItem>,
-}
-
 /// Persistence backend for agent records and working-memory snapshots.
 ///
 /// Custom runtime backends implement this trait to store durable agent identity,
@@ -191,33 +186,22 @@ pub trait RunStore: Send + Sync {
 /// task board without reimplementing unrelated runtime storage.
 pub trait TaskStore: Send + Sync {
     fn load_tasks(&self, namespace: &Path) -> Result<Vec<TaskItem>, RuntimeError>;
-    fn capture_tasks(&self, namespace: &Path) -> Result<TaskStateSnapshot, RuntimeError>;
-    fn restore_tasks(
-        &self,
-        namespace: &Path,
-        snapshot: &TaskStateSnapshot,
-    ) -> Result<(), RuntimeError>;
-    fn replace_tasks(&self, namespace: &Path, tasks: &[TaskItem]) -> Result<(), RuntimeError>;
 
-    /// Applies one read-modify-write operation to a namespace.
-    ///
-    /// The callback form keeps this method object-safe, so runtime code can use
-    /// it through `dyn TaskStore`. The default preserves source compatibility
-    /// for external stores by composing [`TaskStore::load_tasks`] and
-    /// [`TaskStore::replace_tasks`], but that fallback cannot promise
-    /// serialization across concurrent writers. Stores that can provide a
-    /// transaction or lock should override this method.
-    ///
-    /// If `mutation` returns an error, the modified task vector must not be
-    /// installed by overrides.
+    /// Apply one serialized read-modify-write to this shared namespace.
+    /// Install changes only if the callback succeeds. A later run failure
+    /// cannot revoke a mutation already visible to other agents.
     fn mutate(
         &self,
         namespace: &Path,
         mutation: &mut dyn FnMut(&mut Vec<TaskItem>) -> Result<(), RuntimeError>,
-    ) -> Result<(), RuntimeError> {
-        let mut tasks = self.load_tasks(namespace)?;
-        mutation(&mut tasks)?;
-        self.replace_tasks(namespace, &tasks)
+    ) -> Result<(), RuntimeError>;
+
+    /// Explicitly replace a namespace, using the same transaction as an edit.
+    fn replace_tasks(&self, namespace: &Path, tasks: &[TaskItem]) -> Result<(), RuntimeError> {
+        self.mutate(namespace, &mut |current| {
+            tasks.clone_into(current);
+            Ok(())
+        })
     }
 }
 

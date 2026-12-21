@@ -62,7 +62,7 @@ pub use store::{
     AgentStore, AuditStore, LeaseStore, PermissionRuleContext, PermissionRuleStore, RunStore,
     RuntimeStore, TaskStore,
 };
-pub(crate) use store::{LoadedAgentState, PersistedAgentRecord, TaskStateSnapshot};
+pub(crate) use store::{LoadedAgentState, PersistedAgentRecord};
 pub(crate) use task::TaskIntrinsicTool;
 pub use task::{TaskItem, TaskStatus};
 pub use task_board::{NewTask, TaskBoard, TaskBoardError, TaskPatch};

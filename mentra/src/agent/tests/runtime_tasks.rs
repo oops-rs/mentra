@@ -506,3 +506,47 @@ fn temp_store(label: &str) -> PersistentStore {
         "mentra-task-runtime-store-{label}-{timestamp}-{unique}.store"
     )))
 }
+
+#[tokio::test]
+async fn a_failed_run_cannot_rewind_another_writer_on_the_shared_board() {
+    let namespace = temp_tasks_dir("concurrent");
+    let model = model_info("model", BuiltinProvider::Anthropic);
+    let (stream, tx) = super::support::controlled_stream();
+    let provider = ScriptedProvider::new(
+        BuiltinProvider::Anthropic,
+        vec![model.clone()],
+        vec![stream],
+    );
+    let runtime = Runtime::empty_builder()
+        .with_store(temp_store("concurrent"))
+        .with_provider_instance(provider.clone())
+        .build()
+        .unwrap();
+    let board = runtime.task_board(&namespace);
+    let mut agent = runtime
+        .spawn_with_config("agent", model, task_config(namespace))
+        .unwrap();
+    let publish = async {
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while provider.recorded_requests().await.is_empty() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        let task = board.create(NewTask::new("someone else's work")).unwrap();
+        tx.send(Err(ProviderError::MalformedStream(
+            "transport closed".into(),
+        )))
+        .unwrap();
+        task
+    };
+    let (outcome, task) = tokio::join!(
+        agent.send(vec![ContentBlock::text("no tools here")]),
+        publish
+    );
+    assert!(outcome.is_err());
+    assert!(agent.history().is_empty());
+    assert_eq!(board.list().unwrap(), vec![task.clone()]);
+    assert_eq!(agent.watch_snapshot().borrow().tasks, vec![task]);
+}

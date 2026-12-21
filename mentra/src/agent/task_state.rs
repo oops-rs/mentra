@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use crate::error::RuntimeError;
 use crate::runtime::{
-    TaskBoard, TaskStateSnapshot,
+    TaskBoard,
     task::{TASK_REMINDER_TEXT, TaskAccess, TaskIntrinsicTool, has_unfinished_tasks},
 };
 
@@ -111,33 +111,9 @@ impl Agent {
         )
     }
 
-    pub(super) fn capture_task_disk_state(&self) -> Result<TaskStateSnapshot, RuntimeError> {
-        self.runtime
-            .store()
-            .capture_tasks(self.config.task.tasks_dir.as_path())
-    }
-
     fn owns_unfinished_tasks(&self) -> bool {
         self.tasks.iter().any(|task| {
             task.owner == self.name && !matches!(task.status, crate::runtime::TaskStatus::Completed)
         })
-    }
-
-    pub(super) fn restore_task_state(
-        &mut self,
-        tasks: Vec<crate::runtime::TaskItem>,
-        rounds_since_task: usize,
-        disk_state: &TaskStateSnapshot,
-    ) -> Result<(), RuntimeError> {
-        self.runtime
-            .store()
-            .restore_tasks(self.config.task.tasks_dir.as_path(), disk_state)?;
-        self.tasks = tasks;
-        self.rounds_since_task = rounds_since_task;
-        let tasks = self.tasks.clone();
-        self.mutate_snapshot(|snapshot| {
-            snapshot.tasks = tasks;
-        });
-        Ok(())
     }
 }
