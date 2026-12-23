@@ -413,9 +413,10 @@ mod tests {
 
     #[test]
     fn pinned_manual_facts_outrank_episodes() {
-        let store = SqliteHybridMemoryStore::new(
-            std::env::temp_dir().join(format!("mentra-hybrid-memory-{}.sqlite", now_secs())),
-        );
+        let store = SqliteHybridMemoryStore::new(std::env::temp_dir().join(format!(
+            "mentra-hybrid-memory-{}.sqlite",
+            crate::EntryId::new()
+        )));
         store
             .upsert_records(&[
                 MemoryRecord {
@@ -458,9 +459,10 @@ mod tests {
 
     #[test]
     fn tombstoned_records_are_excluded_from_reads() {
-        let store = SqliteHybridMemoryStore::new(
-            std::env::temp_dir().join(format!("mentra-hybrid-tombstone-{}.sqlite", now_secs())),
-        );
+        let store = SqliteHybridMemoryStore::new(std::env::temp_dir().join(format!(
+            "mentra-hybrid-tombstone-{}.sqlite",
+            crate::EntryId::new()
+        )));
         store
             .upsert_records(&[MemoryRecord {
                 record_id: "fact:1".to_string(),
@@ -488,9 +490,10 @@ mod tests {
 
     #[test]
     fn punctuation_heavy_queries_still_return_results() {
-        let store = SqliteHybridMemoryStore::new(
-            std::env::temp_dir().join(format!("mentra-hybrid-punct-{}.sqlite", now_secs())),
-        );
+        let store = SqliteHybridMemoryStore::new(std::env::temp_dir().join(format!(
+            "mentra-hybrid-punct-{}.sqlite",
+            crate::EntryId::new()
+        )));
         store
             .upsert_records(&[MemoryRecord {
                 record_id: "episode:1".to_string(),
@@ -514,9 +517,10 @@ mod tests {
 
     #[test]
     fn compatibility_search_wrapper_matches_options_search() {
-        let store = SqliteHybridMemoryStore::new(
-            std::env::temp_dir().join(format!("mentra-hybrid-compat-{}.sqlite", now_secs())),
-        );
+        let store = SqliteHybridMemoryStore::new(std::env::temp_dir().join(format!(
+            "mentra-hybrid-compat-{}.sqlite",
+            crate::EntryId::new()
+        )));
         store
             .upsert_records(&[MemoryRecord {
                 record_id: "episode:1".to_string(),

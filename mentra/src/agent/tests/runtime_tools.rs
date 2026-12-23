@@ -5413,6 +5413,16 @@ impl crate::tool::ToolExecutor for CopyTool {
 
 #[tokio::test]
 async fn a_tool_reads_and_writes_files_under_the_file_tools_policy() {
+    let repo_dir = temp_team_dir("copy-policy");
+    let outside_dir = temp_team_dir("copy-policy-outside");
+    fs::write(outside_dir.join("secret.txt"), "outside").expect("write outside file");
+    fs::write(repo_dir.join("shot.png"), [0x89, b'P']).expect("write image");
+    let outside_name = outside_dir.file_name().expect("a directory name");
+    let copy_out = json!({
+        "from": std::path::Path::new("..").join(outside_name).join("secret.txt"),
+        "to": "secret.txt",
+    })
+    .to_string();
     let model = model_info("model", BuiltinProvider::Anthropic);
     let provider = ScriptedProvider::new(
         BuiltinProvider::Anthropic,
@@ -5424,24 +5434,11 @@ async fn a_tool_reads_and_writes_files_under_the_file_tools_policy() {
                 "copy",
                 r#"{"from":"shot.png","to":".basis/inbox/t1/shot.png"}"#,
             ),
-            tool_use_stream(
-                &model.id,
-                "copy-out",
-                "copy",
-                r#"{"from":"../copy-policy-outside/secret.txt","to":"secret.txt"}"#,
-            ),
+            tool_use_stream(&model.id, "copy-out", "copy", &copy_out),
             text_stream(&model.id, "done"),
         ],
     );
 
-    let repo_dir = temp_team_dir("copy-policy");
-    let outside_dir = repo_dir
-        .parent()
-        .expect("temp dir has a parent")
-        .join("copy-policy-outside");
-    fs::create_dir_all(&outside_dir).expect("make outside dir");
-    fs::write(outside_dir.join("secret.txt"), "outside").expect("write outside file");
-    fs::write(repo_dir.join("shot.png"), [0x89, b'P']).expect("write image");
     let runtime = Runtime::builder()
         .with_provider_instance(provider)
         .with_tool(CopyTool)
