@@ -81,7 +81,7 @@ impl Transport {
 /// failure names.
 pub(super) fn decode_reply(method: &'static str, reply: Reply) -> Result<Value, A2aError> {
     if !reply.status.is_success() {
-        return Err(match a2a_error(&reply.body) {
+        return Err(match a2a_error(method, &reply.body) {
             Some(error) => A2aError::Rpc { method, error },
             None => reply.into_status_error(method),
         });
@@ -94,12 +94,12 @@ pub(super) fn decode_reply(method: &'static str, reply: Reply) -> Result<Value, 
 
 /// The A2A error a `google.rpc.Status` body names by its `ErrorInfo` reason.
 ///
-/// Only the reason is read — never the message — and only from a detail in
-/// the A2A domain, so a gateway's own error of the same shape is reported by
-/// its HTTP status instead.
-pub(super) fn a2a_error(body: &[u8]) -> Option<A2aRpcError> {
+/// Only the reason and the busy marker beside it are read — never the message
+/// — and only from a detail in the A2A domain, so a gateway's own error of the
+/// same shape is reported by its HTTP status instead.
+pub(super) fn a2a_error(method: &str, body: &[u8]) -> Option<A2aRpcError> {
     let envelope: StatusEnvelope = serde_json::from_slice(body).ok()?;
-    envelope.error.a2a_error()
+    envelope.error.a2a_error(method)
 }
 
 /// `{"error": google.rpc.Status}`.
@@ -126,13 +126,15 @@ impl Status {
         self.status.is_some() || self.details.is_some()
     }
 
-    pub(super) fn a2a_error(&self) -> Option<A2aRpcError> {
-        self.details.iter().flatten().find_map(|detail| {
+    pub(super) fn a2a_error(&self, method: &str) -> Option<A2aRpcError> {
+        let details = self.details.as_deref()?;
+        let code = details.iter().find_map(|detail| {
             let field = |name: &str| detail.get(name).and_then(Value::as_str);
             if field("@type") != Some(ERROR_INFO_TYPE) || field("domain") != Some(PROTOCOL_DOMAIN) {
                 return None;
             }
-            reason_to_error_code(field("reason")?).map(A2aRpcError::from_code)
-        })
+            reason_to_error_code(field("reason")?)
+        })?;
+        Some(A2aRpcError::from_details(method, code, details))
     }
 }

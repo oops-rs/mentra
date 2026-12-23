@@ -1,7 +1,7 @@
 //! The JSON-RPC binding: every method is one envelope posted to the
 //! interface's URL.
 
-use a2a_lf::{JsonRpcId, JsonRpcRequest, JsonRpcResponse};
+use a2a_lf::{JsonRpcError, JsonRpcId, JsonRpcRequest, JsonRpcResponse};
 use reqwest::header::ACCEPT;
 use serde_json::Value;
 
@@ -51,6 +51,13 @@ pub(super) fn decode_reply(method: &'static str, id: i64, reply: Reply) -> Resul
     Ok(result)
 }
 
+/// The A2A error a JSON-RPC error object names, by its code and the typed
+/// details in its `data`.
+pub(super) fn classify(method: &str, error: &JsonRpcError) -> A2aRpcError {
+    let details = error.data.as_ref().and_then(Value::as_array);
+    A2aRpcError::from_details(method, error.code, details.map_or(&[], Vec::as_slice))
+}
+
 /// Checks one JSON-RPC response is about request `id` and returns its
 /// `result`, or the error it carries.
 pub(super) fn decode_envelope(
@@ -66,7 +73,7 @@ pub(super) fn decode_envelope(
         }
         return Err(A2aError::Rpc {
             method,
-            error: A2aRpcError::from_code(error.code),
+            error: classify(method, &error),
         });
     }
     if reply.id != JsonRpcId::Number(id) {

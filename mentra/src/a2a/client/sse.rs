@@ -56,6 +56,7 @@ impl A2aEventStream {
             expected_task,
             idle_timeout: limits.stream_idle_timeout,
             failure: None,
+            begun: false,
             ended: false,
             finished: false,
         };
@@ -131,11 +132,11 @@ fn decode_bare(method: &'static str, data: &[u8]) -> Result<StreamResponse, A2aE
             .filter(rest::Status::is_status)
     };
     let error = if let Ok(status) = serde_json::from_slice::<rest::StatusEnvelope>(data) {
-        status.error.a2a_error()
+        status.error.a2a_error(method)
     } else if let Some(status) = bare_status() {
-        status.a2a_error()
+        status.a2a_error(method)
     } else if let Ok(error) = serde_json::from_slice::<JsonRpcError>(data) {
-        Some(A2aRpcError::from_code(error.code))
+        Some(jsonrpc::classify(method, &error))
     } else {
         return Err(A2aError::Decode { method });
     };
@@ -157,6 +158,8 @@ struct Reader {
     /// An error the reader met after the events in `ready`, handed out once
     /// they have been.
     failure: Option<A2aError>,
+    /// An event has been handed out, so the agent accepted the request.
+    begun: bool,
     /// The body has been read to its end.
     ended: bool,
     /// Nothing more will be handed out.
@@ -178,7 +181,9 @@ impl Reader {
                 let event = self
                     .decoder
                     .decode(&data)
-                    .and_then(|event| self.expect_task(event));
+                    .and_then(|event| self.expect_task(event))
+                    .map_err(|error| self.after_acceptance(error));
+                self.begun |= event.is_ok();
                 return Some(self.finish_on_error(event));
             }
             if let Some(error) = self.failure.take() {
@@ -207,6 +212,21 @@ impl Reader {
                     self.ready.extend(self.parser.finish());
                 }
             }
+        }
+    }
+
+    /// `AgentBusy` promises the message was not accepted, which an error
+    /// after the stream's first event cannot say.
+    fn after_acceptance(&self, error: A2aError) -> A2aError {
+        match error {
+            A2aError::Rpc {
+                method,
+                error: A2aRpcError::AgentBusy,
+            } if self.begun => A2aError::Rpc {
+                method,
+                error: A2aRpcError::UnsupportedOperation,
+            },
+            error => error,
         }
     }
 

@@ -129,7 +129,7 @@ fn a_status_names_its_a2a_error_by_reason_and_domain() {
     for code in [-32001, -32002, -32004, -32007, -32008, -32009] {
         let body = rest_error(code).to_string();
         assert_eq!(
-            a2a_error(body.as_bytes()).map(A2aRpcError::code),
+            a2a_error("GetTask", body.as_bytes()).map(A2aRpcError::code),
             Some(code)
         );
     }
@@ -155,7 +155,11 @@ fn a_status_without_an_a2a_error_info_names_nothing() {
         }]}}),
         json!({"type": "about:blank", "title": "problem+json is not this binding's shape"}),
     ] {
-        assert_eq!(a2a_error(body.to_string().as_bytes()), None, "{body}");
+        assert_eq!(
+            a2a_error("GetTask", body.to_string().as_bytes()),
+            None,
+            "{body}"
+        );
     }
 }
 

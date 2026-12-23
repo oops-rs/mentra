@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+Breaking, for callers of `mentra::a2a`:
+
+- `A2aRpcError::AgentBusy` reports a message an agent refused only because it
+  is busy; the same message may be accepted once an earlier task settles. It
+  is read from the `basisReason: "AGENT_BUSY"` marker `basis-a2a` puts in the
+  error's `ErrorInfo` metadata, over both bindings, and only for
+  `SendMessage` and `SendStreamingMessage`. Its `code()` is still -32004.
+  Code matching `UnsupportedOperation` for a busy agent should match both:
+  an agent that sends no marker is still reported as `UnsupportedOperation`.
+- `A2aRpcError` is `#[non_exhaustive]`.
+
 ## 0.40.0 — 2026-12-21
 
 This release pairs `mentra` 0.40.0 with `mentra-provider` 0.12.0.

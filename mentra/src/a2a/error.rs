@@ -2,9 +2,10 @@
 
 use std::time::Duration;
 
-use a2a_lf::error_code;
+use a2a_lf::{ERROR_INFO_TYPE, PROTOCOL_DOMAIN, error_code, error_reason, methods};
 use reqwest::header::HeaderMap;
 use serde::de::DeserializeOwned;
+use serde_json::Value;
 
 use super::config::{A2aConfigError, A2aUrlError};
 
@@ -302,6 +303,7 @@ mod reply_tests {
 /// is classified into the code JSON-RPC gives it. The server's message is not
 /// kept; see [`A2aError`] for why.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum A2aRpcError {
     #[error("TaskNotFoundError (-32001)")]
     TaskNotFound,
@@ -311,6 +313,22 @@ pub enum A2aRpcError {
     PushNotificationNotSupported,
     #[error("UnsupportedOperationError (-32004)")]
     UnsupportedOperation,
+    /// The agent did not accept the message because it is busy; the same
+    /// message may be accepted once an earlier task settles.
+    ///
+    /// A2A has no code for this. `basis-a2a` answers `UnsupportedOperation`
+    /// and marks it with `basisReason: "AGENT_BUSY"` in the metadata of the
+    /// error's `ErrorInfo`; an agent that does not mark it, an older
+    /// `basis-a2a` included, is reported as
+    /// [`UnsupportedOperation`](Self::UnsupportedOperation).
+    ///
+    /// Reported only for `SendMessage` and `SendStreamingMessage`, and in a
+    /// stream only before its first event, so that it always means the
+    /// message was not accepted. Elsewhere the marker is ignored. The earlier
+    /// task may itself be waiting for the caller, so waiting alone need not
+    /// be enough.
+    #[error("UnsupportedOperationError (-32004): the agent is busy")]
+    AgentBusy,
     #[error("ContentTypeNotSupportedError (-32005)")]
     ContentTypeNotSupported,
     #[error("InvalidAgentResponseError (-32006)")]
@@ -337,7 +355,9 @@ pub enum A2aRpcError {
 }
 
 impl A2aRpcError {
-    /// Classifies a JSON-RPC error code.
+    /// Classifies a JSON-RPC error code. A code alone never says
+    /// [`AgentBusy`](Self::AgentBusy), which shares its code with
+    /// [`UnsupportedOperation`](Self::UnsupportedOperation).
     pub fn from_code(code: i32) -> Self {
         match code {
             error_code::TASK_NOT_FOUND => Self::TaskNotFound,
@@ -358,13 +378,27 @@ impl A2aRpcError {
         }
     }
 
+    /// Classifies the error `method` was answered with, by its code and its
+    /// typed details: JSON-RPC's `data`, or HTTP+JSON's `details`.
+    pub(super) fn from_details(method: &str, code: i32, details: &[Value]) -> Self {
+        let error = Self::from_code(code);
+        let sends = matches!(
+            method,
+            methods::SEND_MESSAGE | methods::SEND_STREAMING_MESSAGE
+        );
+        if error == Self::UnsupportedOperation && sends && details.iter().any(marks_busy) {
+            return Self::AgentBusy;
+        }
+        error
+    }
+
     /// The JSON-RPC code this error was classified from.
     pub fn code(self) -> i32 {
         match self {
             Self::TaskNotFound => error_code::TASK_NOT_FOUND,
             Self::TaskNotCancelable => error_code::TASK_NOT_CANCELABLE,
             Self::PushNotificationNotSupported => error_code::PUSH_NOTIFICATION_NOT_SUPPORTED,
-            Self::UnsupportedOperation => error_code::UNSUPPORTED_OPERATION,
+            Self::UnsupportedOperation | Self::AgentBusy => error_code::UNSUPPORTED_OPERATION,
             Self::ContentTypeNotSupported => error_code::CONTENT_TYPE_NOT_SUPPORTED,
             Self::InvalidAgentResponse => error_code::INVALID_AGENT_RESPONSE,
             Self::ExtendedAgentCardNotConfigured => error_code::EXTENDED_CARD_NOT_CONFIGURED,
@@ -380,9 +414,83 @@ impl A2aRpcError {
     }
 }
 
+/// Whether `detail` is the `ErrorInfo` of an unsupported operation, marked by
+/// `basis-a2a` as a refusal for being busy.
+fn marks_busy(detail: &Value) -> bool {
+    let is =
+        |value: Option<&Value>, expected: &str| value.and_then(Value::as_str) == Some(expected);
+    is(detail.get("@type"), ERROR_INFO_TYPE)
+        && is(detail.get("domain"), PROTOCOL_DOMAIN)
+        && is(
+            detail.get("reason"),
+            error_reason(error_code::UNSUPPORTED_OPERATION),
+        )
+        && is(
+            detail
+                .get("metadata")
+                .and_then(|metadata| metadata.get("basisReason")),
+            "AGENT_BUSY",
+        )
+}
+
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
+
+    #[test]
+    fn only_the_exact_marker_on_a_refused_send_is_busy() {
+        let marked = json!({
+            "@type": ERROR_INFO_TYPE,
+            "reason": "UNSUPPORTED_OPERATION",
+            "domain": PROTOCOL_DOMAIN,
+            "metadata": {"basisReason": "AGENT_BUSY"},
+        });
+        let classify = |method, code, detail: &Value| {
+            A2aRpcError::from_details(method, code, std::slice::from_ref(detail))
+        };
+        for method in ["SendMessage", "SendStreamingMessage"] {
+            let error = classify(method, -32004, &marked);
+            assert_eq!(error, A2aRpcError::AgentBusy);
+            assert_eq!(error.code(), -32004);
+        }
+        for method in ["GetTask", "CancelTask", "SubscribeToTask"] {
+            assert_eq!(
+                classify(method, -32004, &marked),
+                A2aRpcError::UnsupportedOperation
+            );
+        }
+        for code in [-32001, -32603, 7] {
+            assert_eq!(
+                classify("SendMessage", code, &marked),
+                A2aRpcError::from_code(code)
+            );
+        }
+
+        for (pointer, value) in [
+            ("/@type", json!("type.googleapis.com/google.rpc.BadRequest")),
+            ("/domain", json!("gateway.example.com")),
+            ("/reason", json!("TASK_NOT_FOUND")),
+            ("/metadata", Value::Null),
+            ("/metadata", json!("AGENT_BUSY")),
+            ("/metadata/basisReason", json!("SOMETHING_ELSE")),
+            ("/metadata/basisReason", json!("agent_busy")),
+            ("/metadata/basisReason", json!(true)),
+        ] {
+            let mut detail = marked.clone();
+            *detail.pointer_mut(pointer).expect("field") = value;
+            assert_eq!(
+                classify("SendMessage", -32004, &detail),
+                A2aRpcError::UnsupportedOperation,
+                "{detail}"
+            );
+        }
+        assert_eq!(
+            A2aRpcError::from_details("SendMessage", -32004, &[]),
+            A2aRpcError::UnsupportedOperation
+        );
+    }
 
     #[test]
     fn every_code_round_trips() {

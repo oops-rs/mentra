@@ -363,6 +363,68 @@ async fn an_error_mid_stream_is_typed_without_server_text() {
 }
 
 #[tokio::test]
+async fn a_stream_is_refused_for_being_busy_only_before_its_first_event() {
+    let details = json!([{
+        "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+        "reason": "UNSUPPORTED_OPERATION",
+        "domain": "a2a-protocol.org",
+        "metadata": {"basisReason": "AGENT_BUSY"},
+    }]);
+    let rpc_error = json!({"code": -32004, "message": "no", "data": details});
+    let status = json!({"code": 400, "status": "UNIMPLEMENTED", "details": details});
+    let working = status_event("TASK_STATE_WORKING", None);
+    let in_envelope = json!({"jsonrpc": "2.0", "id": 1, "result": working});
+    for (binding, refusal, event) in [
+        (
+            A2aBinding::JsonRpc,
+            json!({"jsonrpc": "2.0", "id": null, "error": rpc_error}),
+            in_envelope,
+        ),
+        (
+            A2aBinding::HttpJson,
+            json!({"error": status}),
+            working.clone(),
+        ),
+        (A2aBinding::HttpJson, status, working.clone()),
+        (A2aBinding::HttpJson, rpc_error, working),
+    ] {
+        for (body, expected) in [
+            (format!("data: {refusal}\n\n"), A2aRpcError::AgentBusy),
+            (
+                format!("data: {event}\n\ndata: {refusal}\n\n"),
+                A2aRpcError::UnsupportedOperation,
+            ),
+        ] {
+            let fixture = A2aFixture::start(Script {
+                streaming: true,
+                stream: RpcAnswer::RawEvents(body, StreamEnd::Close),
+                ..Script::over(binding)
+            });
+            let client = connect(&fixture).await;
+            let message = Message::new(Role::User, vec![Part::text("hi")]);
+            let configuration = SendMessageConfiguration {
+                accepted_output_modes: None,
+                task_push_notification_config: None,
+                history_length: None,
+                return_immediately: None,
+            };
+            let stream = client
+                .send_streaming_message(message, configuration)
+                .await
+                .expect("open");
+            let events = collect(stream).await;
+            assert!(
+                matches!(
+                    events.last(),
+                    Some(Err(A2aError::Rpc { error, .. })) if *error == expected
+                ),
+                "{binding}: {events:?}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn a_refusal_instead_of_a_stream_is_reported_as_itself() {
     for binding in BINDINGS {
         let fixture = A2aFixture::start(Script {

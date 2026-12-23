@@ -1165,6 +1165,11 @@ declares `External` side effects so an approval policy treats it like an MCP
 tool. Headers follow the MCP HTTP transports' plaintext-credential rule, which
 is applied again to the interface URL the card names.
 
+A message refused because the agent is busy is `A2aRpcError::AgentBusy` when
+the agent marks it, as `basis-a2a` does: nothing was accepted, and the same
+message may be sent again once an earlier task settles. Other agents answer
+`UnsupportedOperation`, which does not say whether trying again can help.
+
 ## Tool Profiles
 
 `ToolProfile` filters the roster already visible to an agent; it cannot grant a

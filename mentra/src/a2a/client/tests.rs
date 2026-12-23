@@ -329,6 +329,91 @@ async fn a2a_errors_map_to_typed_codes_without_server_text() {
     }
 }
 
+/// The body each binding refuses a request with when `basis-a2a` is busy:
+/// JSON-RPC's metadata has a timestamp beside the marker, HTTP+JSON's not.
+fn busy_reply(binding: A2aBinding, basis_reason: &str) -> RpcAnswer {
+    let info = |metadata: Value| {
+        json!([{
+            "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+            "reason": "UNSUPPORTED_OPERATION",
+            "domain": "a2a-protocol.org",
+            "metadata": metadata,
+        }])
+    };
+    match binding {
+        A2aBinding::JsonRpc => RpcAnswer::Http(
+            200,
+            json!({"jsonrpc": "2.0", "id": null, "error": {
+                "code": -32004,
+                "message": "server text",
+                "data": info(json!({
+                    "basisReason": basis_reason,
+                    "timestamp": "2026-12-23T09:28:07.516019Z",
+                })),
+            }})
+            .to_string(),
+        ),
+        _ => RpcAnswer::Http(
+            400,
+            json!({"error": {
+                "code": 400,
+                "status": "UNIMPLEMENTED",
+                "message": "server text",
+                "details": info(json!({"basisReason": basis_reason})),
+            }})
+            .to_string(),
+        ),
+    }
+}
+
+#[tokio::test]
+async fn a_send_refused_for_being_busy_says_so_and_nothing_else_does() {
+    for binding in BINDINGS {
+        for (basis_reason, expected) in [
+            ("AGENT_BUSY", A2aRpcError::AgentBusy),
+            ("server text", A2aRpcError::UnsupportedOperation),
+        ] {
+            let answer = busy_reply(binding, basis_reason);
+            let fixture = A2aFixture::start(Script {
+                streaming: true,
+                send: answer.clone(),
+                stream: answer.clone(),
+                cancel: answer,
+                ..Script::over(binding)
+            });
+            let client = connect(&fixture).await;
+
+            let sent = client
+                .send_message(user_message("hi"), immediately())
+                .await
+                .expect_err("refused");
+            let streamed = client
+                .send_streaming_message(user_message("hi"), immediately())
+                .await
+                .expect_err("refused");
+            for error in [sent, streamed] {
+                assert!(
+                    matches!(error, A2aError::Rpc { error, .. } if error == expected),
+                    "{binding}: {error}"
+                );
+                assert!(!error.to_string().contains("server text"), "{error}");
+            }
+
+            let error = client.cancel_task("t1").await.expect_err("refused");
+            assert!(
+                matches!(
+                    error,
+                    A2aError::Rpc {
+                        error: A2aRpcError::UnsupportedOperation,
+                        ..
+                    }
+                ),
+                "{binding}: a cancel sends no message: {error}"
+            );
+        }
+    }
+}
+
 #[tokio::test]
 async fn an_http_json_failure_without_an_a2a_reason_is_reported_by_its_status() {
     let fixture = A2aFixture::start(Script {
