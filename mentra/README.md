@@ -34,7 +34,7 @@ that supplies the model and its tools, start with the minimal build.
 
 ```toml
 [dependencies]
-mentra = { version = "0.40.0", default-features = false }
+mentra = { version = "0.41.0", default-features = false }
 ```
 
 | Feature | Default | Capability |

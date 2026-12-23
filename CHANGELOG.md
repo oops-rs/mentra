@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.41.0 — 2026-12-23
+
+This release reports a busy A2A agent as itself. `mentra-provider` stays at
+0.12.0, and the minimum supported Rust at 1.88.
 
 Breaking, for callers of `mentra::a2a`:
 
