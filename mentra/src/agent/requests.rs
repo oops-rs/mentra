@@ -32,6 +32,10 @@ impl ModelRequests {
     }
 
     /// The authority for every actual attempt, including failed attempts.
+    //
+    // `fetch_update` is `try_update` in releases newer than the minimum
+    // supported Rust; see `crate::counter`.
+    #[allow(deprecated)]
     pub(crate) fn reserve(&self) -> Result<(), RuntimeError> {
         self.issued
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |count| {

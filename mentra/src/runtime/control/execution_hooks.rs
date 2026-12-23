@@ -1,9 +1,6 @@
 use std::{
     fmt,
-    sync::{
-        Arc, RwLock,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::{Arc, RwLock, atomic::AtomicU64},
 };
 
 use async_trait::async_trait;
@@ -22,8 +19,7 @@ use super::{PostExecutionContext, PreExecutionContext};
 static NEXT_EXECUTION_HOOK_BATCH_ID: AtomicU64 = AtomicU64::new(1);
 
 fn next_batch_id() -> u64 {
-    NEXT_EXECUTION_HOOK_BATCH_ID
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+    crate::counter::take_next(&NEXT_EXECUTION_HOOK_BATCH_ID)
         .expect("execution hook batch identifiers exhausted")
 }
 

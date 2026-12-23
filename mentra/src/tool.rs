@@ -22,10 +22,7 @@ mod truncation;
 use std::{
     collections::{BTreeSet, HashMap},
     fmt,
-    sync::{
-        Arc, RwLock, Weak,
-        atomic::{AtomicU64, Ordering as AtomicOrdering},
-    },
+    sync::{Arc, RwLock, Weak, atomic::AtomicU64},
 };
 
 pub use authorization::{
@@ -829,12 +826,7 @@ impl ToolRegistry {
 }
 
 fn next_tool_registration_generation() -> ToolRegistrationGeneration {
-    let generation = NEXT_TOOL_REGISTRATION_GENERATION
-        .fetch_update(
-            AtomicOrdering::Relaxed,
-            AtomicOrdering::Relaxed,
-            |current| current.checked_add(1),
-        )
+    let generation = crate::counter::take_next(&NEXT_TOOL_REGISTRATION_GENERATION)
         .expect("tool registration generation exhausted");
     ToolRegistrationGeneration(generation)
 }

@@ -159,11 +159,8 @@ impl BackgroundTaskManager {
             return Err(format!("Could not restore background tasks: {error}"));
         }
 
-        let last_id = self
-            .inner
-            .last_task_id
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
-            .map_err(|_| "Background task IDs are exhausted".to_string())?;
+        let last_id = crate::counter::take_next(&self.inner.last_task_id)
+            .ok_or_else(|| "Background task IDs are exhausted".to_string())?;
         let task_id = format!("bg-{}", last_id + 1);
         let summary = BackgroundTaskSummary {
             id: task_id.clone(),

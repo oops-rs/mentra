@@ -386,11 +386,7 @@ impl ProbeTool {
     async fn run(&self) -> ToolResult {
         self.log.lock().await.push(format!("{}:start", self.name));
         let active = self.active.fetch_add(1, Ordering::SeqCst) + 1;
-        let _ = self
-            .max_active
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |current| {
-                (active > current).then_some(active)
-            });
+        self.max_active.fetch_max(active, Ordering::SeqCst);
         sleep(self.delay).await;
         self.active.fetch_sub(1, Ordering::SeqCst);
         self.log.lock().await.push(format!("{}:end", self.name));

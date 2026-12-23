@@ -1,10 +1,7 @@
 use std::{
     fmt,
     path::PathBuf,
-    sync::{
-        Arc, RwLock, Weak,
-        atomic::{AtomicU64, Ordering as AtomicOrdering},
-    },
+    sync::{Arc, RwLock, Weak, atomic::AtomicU64},
 };
 
 use async_trait::async_trait;
@@ -19,10 +16,7 @@ use crate::{
 static NEXT_EXECUTION_HOOK_REGISTRATION_ID: AtomicU64 = AtomicU64::new(1);
 
 fn next_execution_hook_registration_id() -> u64 {
-    NEXT_EXECUTION_HOOK_REGISTRATION_ID
-        .fetch_update(AtomicOrdering::Relaxed, AtomicOrdering::Relaxed, |id| {
-            id.checked_add(1)
-        })
+    crate::counter::take_next(&NEXT_EXECUTION_HOOK_REGISTRATION_ID)
         .expect("execution hook registration identifiers exhausted")
 }
 

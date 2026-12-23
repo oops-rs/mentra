@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 
+mod counter;
 mod default_paths;
 #[cfg(any(feature = "mcp-client", feature = "a2a"))]
 mod remote;

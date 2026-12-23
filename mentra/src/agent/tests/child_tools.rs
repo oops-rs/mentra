@@ -389,7 +389,7 @@ async fn child_dispatch_matches_direct_visibility_admission_and_review() {
 
     let audit = journal(agent.transcript());
     assert_eq!(audit.len(), 12);
-    for ((pair, reviewed), name) in audit.chunks_exact(2).zip(&observed.results).zip([
+    for ((pair, reviewed), name) in audit.as_chunks::<2>().0.iter().zip(&observed.results).zip([
         "lookup", "consume", "denied", "foreign", "excluded", "consume",
     ]) {
         assert_eq!(pair[0].0, pair[1].0);
